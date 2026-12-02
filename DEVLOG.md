@@ -325,7 +325,7 @@ A fourth fighter: **SPIDER-GUY**, a light, quick acrobat with silk lines. His le
 - **Silk instead of stuns.** SILK SHOT **webs** you (1.2 s at ×0.6 speed and acceleration, never stopped). SNARE NET, SILK DROP and the floor trap TRIPLINE **root** grounded foes for 0.5–0.6 s, using the Bender's root rules (roots never block attacks; jump or any hit breaks them).
 - **REEL-IN** pulls you toward him in a short hop that lands you ~1.8 m in front of him, a set-up for a kick (WHIP KICK toward the edge is his KO tool). The tug's hitstun is only 0.25 s, so it's not a lock.
 - **Movement:** TETHER ZIP reels him to the ledge or a platform top within 40° of his aim and 16 m (once per trip into the air). LOOP SWING is a pendulum arc that dips, then rises, kicking anyone on the way. He **clings to the stage's walls** (2 per trip, 0.8 s each) and leaps off without using his air jump. Fast feet (8.6 / 12.6 m/s), air control 30, and he's light (×1.04 knockback).
-- **HUNCH**, a deterministic sense: when an opponent's melee is 0.1 s from going active within reach, or a spell is 0.15 s from reaching him, a small teal `!   HUNCH   !` tell appears over the crosshair. Once every 8 s he also auto-sidesteps (0.3 s of evasion, 9 m/s toward the middle of the stage).
+- **HUNCH**, a deterministic sense: when an opponent's melee is 0.1 s from going active within reach, or a spell is 0.15 s from reaching him, a small teal `!   HUNCH   !` tell appears over the crosshair. Once every 4 s he also auto-sidesteps (0.3 s of evasion, 9 m/s toward the middle of the stage).
 - **Looks:** charcoal suit, teal gloves/spinner/goggles, simple shapes. Original move names: SILK SHOT, HANDSPRING KICK, SNARE NET, WHIP KICK, CORKSCREW / FLIP / DIVE / SCISSOR KICK, REEL-IN, TETHER ZIP, TRIPLINE, LOOP SWING, SILK DROP.
 
 **Built along the way:** SPIDER-GUY's rules in `kit.gd` (`silk_hit`, `yank`, `zip_anchor`, `silk_move`, `wall_normal`, `hunch_step`, and `spider_recovery`, a recovery plan shared by the bot and the sim), a `trap` projectile shape plus silk/net/line visuals, a first-person rig and a split-screen body, HUD lines (`WEBBED`, `CLINGING`, `ZIP ● SWING ● CLING ●●`, `HUNCH 6s`), the menu and split-screen pick, and kit mode for the bot. Every shared-code hook is gated on SPIDER-GUY's own move keys or Body fields, so nothing changes for anyone he hasn't touched.
@@ -335,24 +335,24 @@ A fourth fighter: **SPIDER-GUY**, a light, quick acrobat with silk lines. His le
 - **REEL-IN was a stun-lock** (hitstun for the whole hop). Capped at 0.25 s.
 - **The bot's recovery** zipped while the ledge was out of reach and never swung. Replaced with the shared plan.
 
-**Balance (same 8 seeds):**
+**Balance (same 8 seeds), after the balance pass:**
 | | vs the bot | avg match | hits taken / match |
 |---|---|---|---|
 | Hammer | 8/8 | 61 s | 3 |
 | Wizard | 8/8 | 68 s | 0 |
 | Bender | 8/8 | 103 s | 3 |
-| SPIDER-GUY | 8/8 | 107 s | 9 |
+| SPIDER-GUY | 8/8 | 93 s | 6 |
 
 | Head-to-head (bot.gd on both sides, 16 matches) | Wins | Avg match | Stocks left |
 |---|---|---|---|
-| SPIDER-GUY vs Hammer | 16/16 | 140 s | 1.8 vs 0.0 |
-| SPIDER-GUY vs Wizard | 0/16 | 157 s | 0.0 vs 2.1 |
-| SPIDER-GUY vs Bender | 0/16 | 128 s | 0.0 vs 2.6 |
+| SPIDER-GUY vs Hammer | 16/16 | 99 s | 2.7 vs 0.0 |
+| SPIDER-GUY vs Wizard | 9/16 | 177 s | 0.8 vs 0.6 |
+| SPIDER-GUY vs Bender | 5/16 | 218 s (2 timeouts) | 0.5 vs 0.7 |
 
-**Open decision:** bot-vs-bot, he beats the hammer bot but loses every match to the zoner bots. Instrumented: nearly every knock-off is a projectile, and his damage comes in small pieces (about a third of what they deal). That's the same zoner-beats-melee-bot pattern as the Hammer control row, but it's not "competitive" yet. I stopped tuning rather than inflate him to beat a bot's blind spot. If the playtest agrees he's weak, the next levers are KO power (WHIP KICK / LOOP SWING growth) and HUNCH's cooldown.
+**Balance pass (SPIDER-GUY only; other fighters byte-identical):** WHIP KICK 6 → 7% with knockback 6.5/0.145 → 7.5/0.16, LOOP SWING growth 0.16 → 0.175, HUNCH cooldown 8 s → 4 s, knockback taken ×1.04 → ×1.00, and a smarter bot (sprints in and zig-zags toward casters, keeps off the edge at high %, times WHIP KICK to a reeled-in foe, never reels in a recovering foe). The first version lost 0/16 to both the Wizard and the Bender; now 9/16 and 5/16.
 
 **Tests:** new `tests/spiderguy_test.gd` (**47/47**): every move's hit, damage and direction; webbed slow; net, trap and drop roots and what breaks them; REEL-IN pulls grounded and airborne foes to ~2 m; the zip's ledge preference, free zip and once-per-air; LOOP SWING's arc; the wall cling, leap-off and 2-cling limit; TETHER ZIP recovery from 6, 9 and 12 m out; the HUNCH timing, tell, cooldown, spell dodge and edge-safe direction; and the roster. **Hammer, Wizard and Bender are byte-identical:** the HAMMER, WIZARD and BENDER balance lines and the three existing head-to-head rows match the pre-change run exactly, as do bender (46/46), movement parity, the seeded browser fight, aim, spells, float, wand, grab, Wizard melee and match flow. Boot shows 0 errors. `versus_test` now laps a 4-fighter roster (P2 still lands on the hammer). `pad_test`'s stick-look and flick lines vary between repeated runs of the same code (0.84–0.94 rad; JAB / RIGHT SWEEP), as noted before.
 
-**Not done here:** no screenshots (headless environment), so the rig, body, silk visuals and HUNCH tell haven't been checked by eye. No `.exe` rebuild.
+**Not done here:** nobody has played it yet; screenshots only show the select and fight screens.
 
-**Next:** 🧑 pick SPIDER-GUY (and split screen) and judge the looks, the zip/cling recovery and the HUNCH tell; then decide on the zoner match-up.
+**Next:** 🧑 pick SPIDER-GUY (and split screen) and judge the looks, the zip/cling recovery and the HUNCH tell; then judge whether the zoner match-ups feel fair.

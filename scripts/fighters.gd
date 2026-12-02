@@ -297,9 +297,9 @@ const REEL_IN := {"dmg": 4, "base": 4.0, "growth": 0.0, "kv": {"f": -1.0, "u": 0
 const TETHER_ZIP := {"dmg": 0, "base": 0.0, "growth": 0.0, "t": [0.12, 0.06, 0.24], "silk": true, "nohit": true, "zip": true}
 # LOOP SWING: a pendulum swing to the drag side (slanted forward): dips, then rises, ~6 m along. Kicks anyone
 # you swing through. The boost is once per trip into the air (a ground swing counts).
-const LOOP_SWING_L := {"dmg": 9, "base": 8.0, "growth": 0.16, "kv": {"r": -1.0, "u": 0.5, "f": 0.2}, "t": [0.08, 0.40, 0.20],
+const LOOP_SWING_L := {"dmg": 9, "base": 8.0, "growth": 0.175, "kv": {"r": -1.0, "u": 0.5, "f": 0.2}, "t": [0.08, 0.40, 0.20],
 	"shape": "body", "silk": true, "swing": true}
-const LOOP_SWING_R := {"dmg": 9, "base": 8.0, "growth": 0.16, "kv": {"r": 1.0, "u": 0.5, "f": 0.2}, "t": [0.08, 0.40, 0.20],
+const LOOP_SWING_R := {"dmg": 9, "base": 8.0, "growth": 0.175, "kv": {"r": 1.0, "u": 0.5, "f": 0.2}, "t": [0.08, 0.40, 0.20],
 	"shape": "body", "silk": true, "swing": true}
 
 const SPG_MOVES := {
@@ -319,9 +319,9 @@ const SPG_MOVES := {
 			"proj": {"shape": "shot", "speed": 16.0, "grav": 22.0, "life": 0.9, "radius": 0.8, "silk": true, "net": true,
 				"color": "#dff7f2"}},
 		# WHIP KICK: a wide spinning roundhouse that sends them toward the drag side.
-		"left": {"dmg": 6, "base": 6.5, "growth": 0.145, "kv": {"r": -1.0, "u": 0.35}, "t": [0.06, 0.08, 0.20],
+		"left": {"dmg": 7, "base": 7.5, "growth": 0.16, "kv": {"r": -1.0, "u": 0.35}, "t": [0.06, 0.08, 0.20],
 			"reach": 2.6, "cone": 70.0, "silk": true},
-		"right": {"dmg": 6, "base": 6.5, "growth": 0.145, "kv": {"r": 1.0, "u": 0.35}, "t": [0.06, 0.08, 0.20],
+		"right": {"dmg": 7, "base": 7.5, "growth": 0.16, "kv": {"r": 1.0, "u": 0.35}, "t": [0.06, 0.08, 0.20],
 			"reach": 2.6, "cone": 70.0, "silk": true},
 	},
 	"normalAir": {

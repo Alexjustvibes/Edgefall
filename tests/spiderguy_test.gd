@@ -132,10 +132,10 @@ func _init() -> void:
 	# WHIP KICK: wide roundhouse, sideways
 	fresh(Vector3(0, 0, 0), Vector3(-1.0, 0, -1.8))
 	n = cast("normal", "right"); run(0.4)
-	o.append(check(foe.damage == 6.0 and foe.vel.x > 0.0, "%s, foe 2 m ahead-left: %d%%, knocked right %s" % [n, foe.damage, foe.vel.x > 0.0]))
+	o.append(check(foe.damage == 7.0 and foe.vel.x > 0.0, "%s, foe 2 m ahead-left: %d%%, knocked right %s" % [n, foe.damage, foe.vel.x > 0.0]))
 	fresh(Vector3(0, 0, 0), Vector3(1.0, 0, -1.8))
 	n = cast("normal", "left"); run(0.4)
-	o.append(check(foe.damage == 6.0 and foe.vel.x < 0.0, "%s, foe 2 m ahead-right: knocked left %s" % [n, foe.vel.x < 0.0]))
+	o.append(check(foe.damage == 7.0 and foe.vel.x < 0.0, "%s, foe 2 m ahead-right: knocked left %s" % [n, foe.vel.x < 0.0]))
 	fresh(Vector3(0, 0, 0), Vector3(0, 0, -4.0))
 	cast("normal", "right"); run(0.4)
 	o.append(check(foe.damage == 0.0, "WHIP KICK, foe 4 m away (out of reach): hit %s" % (foe.damage > 0.0)))
@@ -388,7 +388,7 @@ func _init() -> void:
 			if attempt == 0 and bot.atk.phase == "active" and swing_on < 0.0:
 				swing_on = (i + 1) * DT
 		if attempt == 0:
-			o.append(check(p.b.damage == dmg0 and trigger > 0.0 and absf(swing_on - trigger - Kit.HUNCH_LEAD) < 0.02 and p.b.hunch_cd > 6.0 and cue,
+			o.append(check(p.b.damage == dmg0 and trigger > 0.0 and absf(swing_on - trigger - Kit.HUNCH_LEAD) < 0.02 and p.b.hunch_cd > Kit.HUNCH_COOLDOWN - 2.0 and cue,
 				"HUNCH vs a hammer bot's JAB: tell shown %s, sidestep %.2f s before the swing went active (rule: %.2f s) at %.1f m/s · hit dodged %s" % [
 				cue, swing_on - trigger, Kit.HUNCH_LEAD, Vector2(dodged_to.x, dodged_to.z).length(), p.b.damage == dmg0]))
 		else:
@@ -404,7 +404,7 @@ func _init() -> void:
 	var dmg1: float = p.b.damage
 	for i in 60:
 		p.sim_step(DT, {}); proj.tick(DT)
-	o.append(check(p.b.damage == dmg1 and p.b.hunch_cd > 6.0, "HUNCH ready again after %.0f s: a WATER STREAM at you is sidestepped (hit %s)" % [Kit.HUNCH_COOLDOWN, p.b.damage > dmg1]))
+	o.append(check(p.b.damage == dmg1 and p.b.hunch_cd > Kit.HUNCH_COOLDOWN - 2.0, "HUNCH ready again after %.0f s: a WATER STREAM at you is sidestepped (hit %s)" % [Kit.HUNCH_COOLDOWN, p.b.damage > dmg1]))
 	var toward := Vector3()
 	p.b.hunch_cd = 0.0; p.b.pos = Vector3(10.0, 0, 0); p.b.vel = Vector3(); p.b.invuln = 0.0
 	proj.clear()

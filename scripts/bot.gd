@@ -49,6 +49,10 @@ var _sprinting := false
 const ROOT_REACT := 0.25         # s before a rooted bot jumps out of it
 const KIT_COLOR := {"hammer": "#d9534f", "wizard": "#5a3f9e", "bender": "#2c5f66", "spiderguy": "#2f353d"}
 const SPACING := {"bender": [3.5, 7.5], "spiderguy": [1.0, 2.4]}   # kit mode's favourite range (default 3-5.5 m)
+const SPG_FEET := [8.6 / 8.0, 12.6 / 12.0]   # SPIDER-GUY's walk / sprint over everyone else's
+const SPG_KICK_LEAD := 0.06                     # WHIP KICK's windup: start it this early (+ TELL) for a reeled foe
+const SPG_CAREFUL := 70.0                      # above this % (vs a caster) he keeps ...
+const SPG_EDGE_MARGIN := 4.5                    # ... this far from the edge (everyone else: 2 m)
 var fighter := "hammer"
 var rival: Node                  # the opponent's node: SPIDER-GUY's HUNCH reads its swing (null = spells only)
 var _cling_wait := 0.0
@@ -508,6 +512,8 @@ func _kit_swing(a: Dictionary, dt: float) -> void:
 		a.phase = "idle"
 		a.t = 0.0
 		cooldown = a.get("cd", 0.5)
+		if fighter == "spiderguy" and m.has("yank") and target.hitstun > 0.0:
+			cooldown = 0.0                              # REEL-IN landed: kick them the moment they arrive
 
 
 ## Movement: the hammer bot's rules plus blast/dash flight (no gravity), the Wizard's float,
@@ -528,6 +534,8 @@ func _kit_move(wish: Vector3, dt: float, recovering: bool) -> void:
 			fr *= Kit.ICE_FRICTION
 		hv *= maxf(0.0, 1.0 - fr * dt)
 	var top := SPRINT_SPEED if (_sprinting or _dodge_t > 0.0) else SPEED
+	if fighter == "spiderguy":                          # his faster feet (8.6 / 12.6 vs 8 / 12), scaled to the bot's pace
+		top *= SPG_FEET[1] if (_sprinting or _dodge_t > 0.0) else SPG_FEET[0]
 	if b.web_t > 0.0:
 		top *= Kit.WEB_SLOW
 	var cap := top if (b.grounded and b.hitstun == 0.0) else maxf(top, before - 4.0 * dt)
@@ -565,9 +573,15 @@ func _kit_spacing(dist: float, dt: float) -> Vector3:
 	if to.length() < 0.05:
 		return Vector3()
 	var home := Vector3(-b.pos.x, 0, -b.pos.z)
-	var near_edge := absf(b.pos.x) > STAGE.x - 2.0 or absf(b.pos.z) > STAGE.y - 2.0
+	var margin := 2.0
+	if fighter == "spiderguy" and aware and b.damage > SPG_CAREFUL:
+		margin = SPG_EDGE_MARGIN                   # light and at KO %: don't get zoned near the edge
+	var near_edge := absf(b.pos.x) > STAGE.x - margin or absf(b.pos.z) > STAGE.y - margin
 	var w: Vector3
-	if dist > hi:
+	if fighter == "spiderguy" and aware and dist > hi:
+		w = _aware_approach(to.normalized(), to, dist, dt)   # vs a caster: sprint in, zig-zag, around orbs
+		_sprinting = true
+	elif dist > hi:
 		w = to.normalized()
 		_sprinting = dist > hi + 3.0
 	elif dist < lo and not near_edge:
@@ -703,6 +717,20 @@ func _spider_recover(a: Dictionary) -> Vector3:
 ## SPIDER-GUY: web them (SILK SHOT bursts, SNARE NET, TRIPLINE), REEL-IN and kick, WHIP KICK toward the edge.
 func _spider_pick(a: Dictionary, dist: float, dy: float) -> void:
 	var roll: float = rand.call()
+	var to := Vector3(target.pos.x - b.pos.x, 0, target.pos.z - b.pos.z)
+	var closing := -Vector3(target.vel.x, 0, target.vel.z).dot(to / maxf(dist, 0.01))   # m/s they're coming at us
+	if b.grounded and target.hitstun > 0.0 and closing > 2.0 and dist < 2.6 + closing * (SPG_KICK_LEAD + TELL) \
+			and dist < 7.0 and absf(dy) < 1.5:
+		_kit_start(a, "normal", _edge_side(), 0.35)               # REELED IN: the WHIP KICK meets them as they land
+		return
+	if b.grounded and not target.grounded and off_main_stage(target):
+		# they're recovering: never REEL-IN (that pulls them home). Web them (slower in the air) or net them down.
+		if dist < 9.0 and roll < 0.5:
+			pitch = Kit.lob_pitch(dist, dy + 0.9 - (Tune.EYE - 0.25), 16.0, 22.0)
+			_kit_start(a, "normal", "down", 0.4)                  # SNARE NET: knocks an airborne foe down
+		elif dist < 10.0:
+			_kit_start(a, "normal", "neutral", 0.3)               # SILK SHOT: WEBBED, pushed away
+		return
 	if b.grounded:
 		if not target.grounded and dy > 1.6 and dy < 4.0 and dist < 3.0:
 			b.vel.y = Tune.JUMP_V                                     # hop up after an airborne foe

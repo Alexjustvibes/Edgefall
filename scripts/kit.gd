@@ -26,7 +26,7 @@ const ROOT_KB := 2.0          # the "launch speed" a root reports (for hit-stop/
 
 # ---- SPIDER-GUY (see his section of fighters.gd) ----
 const WEB_SLOW := 0.6         # WEBBED: walk/sprint/air speed and acceleration ×0.6
-const LIGHT_KB := 1.04      # he's light: ×1.08 knockback taken
+const LIGHT_KB := 1.0       # he is as heavy as everyone for knockback taken (was 1.04 before the buff)
 const YANK_MAX := 22.0        # REEL-IN: fastest horizontal pull (m/s)
 const YANK_STUN := 0.25       # ... hitstun from the tug (the hop itself lasts ~0.4 s)
 const ZIP_SPEED := 26.0       # TETHER ZIP: reel speed
@@ -48,7 +48,7 @@ const WALL_JUMP_OUT := 2.5    # ... and a little away from it
 const HUNCH_LEAD := 0.10      # HUNCH: a melee hit this close (s) to going active, already in reach
 const HUNCH_PROJ := 0.15      # ... or a spell this close (s) to reaching you
 const HUNCH_CUE := 0.4        # ... shows the tell this long
-const HUNCH_COOLDOWN := 8.0   # ... the sidestep: at most once every 8 s
+const HUNCH_COOLDOWN := 4.0   # ... the sidestep: at most once every 4 s
 const HUNCH_EVADE := 0.3      # ... s of evasion (hits pass through you)
 const HUNCH_STEP := 9.0       # ... sidestep speed (m/s), toward the middle of the stage
 
