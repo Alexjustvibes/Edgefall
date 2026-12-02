@@ -7,12 +7,14 @@ const WHITE := Color(1, 1, 1)
 const EMBER := Color("#ff9a3c")    # specials glow orange
 const SKY := Color("#9fdcff")      # air moves read sky-blue
 const GOLD := Color("#ffcf4a")
+const BARRIER_BLUE := Color("#8fd8ff")
 
 var compass: Control
 var arrows := {}
 var atk_name: Label
 var float_label: Label
 var hunch_label: Label
+var barrier_label: Label        # MASTER CAPTAIN GUY's BARRIER bar (only shown when you play him)
 var hurt: ColorRect
 var stocks_label: Label
 var opp_label: Label
@@ -107,6 +109,12 @@ func build(layer: CanvasLayer, tag := "", small := false) -> void:
 	stocks_label.position = Vector2(24, -70 * _scale)
 	layer.add_child(stocks_label)
 
+	barrier_label = label(roundi(20 * _scale), BARRIER_BLUE, 6)   # BARRIER ▮▮▮▮▮▮▯▯▯▯ 18, just above your %
+	barrier_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	barrier_label.position = Vector2(24, -104 * _scale)
+	barrier_label.visible = false
+	layer.add_child(barrier_label)
+
 	opp_label = label(20, WHITE, 6)        # the opponent's, top-right
 	opp_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	opp_label.size = Vector2(320, 30)
@@ -157,6 +165,17 @@ func update_stocks(me: Body, opp_name: String, opp: Body) -> void:
 	stocks_label.text = "%d%%   %s" % [roundi(me.damage), "● ".repeat(me.stocks).strip_edges()]
 	stocks_label.add_theme_color_override("font_color", heat_color(me.damage))
 	opp_label.text = "%s %d%%   %s" % [opp_name, roundi(opp.damage), "● ".repeat(opp.stocks).strip_edges()]
+	if opp.armored:                                # a CAPTAIN opponent: how much BARRIER he has left
+		opp_label.text += "   ◈ %d" % roundi(opp.barrier)
+	barrier_label.visible = me.armored
+	if me.armored:                                 # your BARRIER: 10 cells, the points, and when it's coming back
+		var n := ceili(me.barrier / Kit.BARRIER_MAX * 10.0)
+		barrier_label.text = "BARRIER  " + "▮".repeat(n) + "▯".repeat(10 - n) + "  %d" % roundi(me.barrier)
+		if me.barrier <= 0.0:
+			barrier_label.text += "  BROKEN"
+		elif me.barrier_wait <= 0.0 and me.barrier < Kit.BARRIER_MAX:
+			barrier_label.text += "  recharging"
+		barrier_label.add_theme_color_override("font_color", BARRIER_BLUE if me.barrier > 0.0 else Color("#ff8a6a"))
 
 
 ## Per frame: compass, move name, float meter, banner fade.
@@ -219,6 +238,14 @@ func update(dt: float, player: Node, projectiles: Node, hide_banner := false) ->
 	# HUNCH tell: a small teal "! !" just above the crosshair while a hit is about to land (never covers the view)
 	var cue: bool = player.fighter == "spiderguy" and pb.hunch_t > 0.0
 	hunch_label.modulate.a = move_toward(hunch_label.modulate.a, 1.0 if cue else 0.0, dt / (0.04 if cue else 0.2))
+	if player.fighter == "captain":
+		if on and aim.kind == "special" and aim.dir == "neutral":   # ARC PISTOL: the charge builds while you hold
+			var c := clampf(aim.get("held", 0.0) / Kit.CHARGE_FULL, 0.0, 1.0)
+			var k := roundi(c * 6.0)
+			parts.append("CHARGE " + "▮".repeat(k) + "▯".repeat(6 - k) + ("  FULL" if c >= 1.0 else ""))
+			strong = strong or c >= 1.0
+		if not pb.grounded:
+			parts.append("HOP %s  DODGE %s" % ["○" if pb.used_up else "●", "○" if pb.used_side else "●"])
 	if player.fighter == "bender":
 		if pb.ramp > 0:
 			parts.append("RIME " + "▮".repeat(pb.ramp) + "▯".repeat(Kit.RAMP_MAX - pb.ramp))

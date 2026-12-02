@@ -47,8 +47,10 @@ var _sprinting := false
 # ---- kit mode: the bot can also play a ranged kit (the Bender, or the Wizard) instead of the hammer ----
 # fighter = "hammer" runs the prototype's bot exactly as before; anything else runs _kit_tick.
 const ROOT_REACT := 0.25         # s before a rooted bot jumps out of it
-const KIT_COLOR := {"hammer": "#d9534f", "wizard": "#5a3f9e", "bender": "#2c5f66", "spiderguy": "#2f353d"}
-const SPACING := {"bender": [3.5, 7.5], "spiderguy": [1.0, 2.4]}   # kit mode's favourite range (default 3-5.5 m)
+const KIT_COLOR := {"hammer": "#d9534f", "wizard": "#5a3f9e", "bender": "#2c5f66", "spiderguy": "#2f353d", "captain": "#59626d"}
+const SPACING := {"bender": [3.5, 7.5], "spiderguy": [1.0, 2.4], "captain": [2.0, 4.5]}   # kit mode's favourite range (default 3-5.5 m)
+const CAP_FEET := [7.6 / 8.0, 11.4 / 12.0]   # MASTER CAPTAIN GUY's walk / sprint over everyone else's
+const CAP_LUNGE := 3.6                       # ARC BLADE carries him this far: never start one that ends past the edge
 const SPG_FEET := [8.6 / 8.0, 12.6 / 12.0]   # SPIDER-GUY's walk / sprint over everyone else's
 const SPG_KICK_LEAD := 0.06                     # WHIP KICK's windup: start it this early (+ TELL) for a reeled foe
 const SPG_CAREFUL := 70.0                      # above this % (vs a caster) he keeps ...
@@ -186,6 +188,10 @@ func set_fighter(f: String) -> void:
 	fighter = f
 	b.light = f == "spiderguy"
 	b.hunch = f == "spiderguy"
+	b.armored = false                    # (switching away from MASTER CAPTAIN GUY drops his armor)
+	b.barrier = 0.0
+	if f == "captain":
+		Kit.cap_init(b)                  # heavy armor and a full BARRIER
 	if _body_mat:
 		_body_mat.albedo_color = Color(KIT_COLOR.get(f, "#d9534f"))
 
@@ -415,6 +421,9 @@ func _rooted(dt: float) -> Vector3:
 # its own kit (Bender: EMBER DASH, double jump, GALE HOP. Wizard: double jump, float, BLAST-OFF).
 
 func _kit_tick(dt: float) -> void:
+	if fighter == "captain":
+		Kit.cap_init(b)
+		Kit.barrier_tick(b, dt)                      # the BARRIER recharges for the bot too
 	if b.held_t > 0.0:                      # caught in a GRASPING HAND: frozen, can't act
 		b.held_t -= dt
 		b.pos = b.held_pos
@@ -431,6 +440,8 @@ func _kit_tick(dt: float) -> void:
 		b.hunch = true
 		b.invuln = maxf(0.0, b.invuln - dt)          # the HUNCH evasion wears off (bots have no other invuln)
 		Kit.hunch_step(b, rival, projectiles, dt)   # HUNCH: a tell, and a sidestep every 8 s
+	elif fighter == "captain":
+		b.invuln = maxf(0.0, b.invuln - dt)          # THRUST DODGE's evasion wears off
 	var a := atk
 	var dx := target.pos.x - b.pos.x
 	var dz := target.pos.z - b.pos.z
@@ -464,6 +475,8 @@ func _kit_tick(dt: float) -> void:
 					_bender_pick(a, dist, dy)
 				elif fighter == "spiderguy":
 					_spider_pick(a, dist, dy)
+				elif fighter == "captain":
+					_captain_pick(a, dist, dy)
 				else:
 					_wizard_pick(a, dist, dy)
 	elif a.phase != "idle":
@@ -488,9 +501,11 @@ func _kit_swing(a: Dictionary, dt: float) -> void:
 	a.t += dt
 	if a.phase == "windup":
 		Kit.windup_fx(b, m)
-		if a.t >= A.windup + tell:
+		if a.t >= A.windup + tell + a.get("hold", 0.0):     # hold = a CAPTAIN charging his ARC PISTOL
 			a.phase = "active"
 			a.t = 0.0
+			if fighter == "captain":
+				b.charge = clampf(a.get("hold", 0.0) / Kit.CHARGE_FULL, 0.0, 1.0)
 			if m.has("proj") and projectiles:
 				projectiles.cast(b, yaw, pitch, target, fighter, a.kind, a.dir)
 			Kit.wizard_fx(b, m, yaw, pitch)
@@ -498,6 +513,8 @@ func _kit_swing(a: Dictionary, dt: float) -> void:
 				Kit.active_fx(b, m, yaw, pitch, projectiles, target, fighter, a.dir)
 			elif fighter == "spiderguy":
 				Kit.silk_active_fx(b, m, yaw, pitch, platforms, a.dir)
+			elif fighter == "captain":
+				Kit.cap_active_fx(b, m, yaw, a.dir)
 	elif a.phase == "active":
 		Kit.active_tick(b, m)
 		if not a.hit_done and not m.has("proj") and not m.has("nohit") and m.get("dmg", 0) > 0 \
@@ -536,6 +553,8 @@ func _kit_move(wish: Vector3, dt: float, recovering: bool) -> void:
 	var top := SPRINT_SPEED if (_sprinting or _dodge_t > 0.0) else SPEED
 	if fighter == "spiderguy":                          # his faster feet (8.6 / 12.6 vs 8 / 12), scaled to the bot's pace
 		top *= SPG_FEET[1] if (_sprinting or _dodge_t > 0.0) else SPG_FEET[0]
+	elif fighter == "captain":                          # heavier feet (7.6 / 11.4 vs 8 / 12)
+		top *= CAP_FEET[1] if (_sprinting or _dodge_t > 0.0) else CAP_FEET[0]
 	if b.web_t > 0.0:
 		top *= Kit.WEB_SLOW
 	var cap := top if (b.grounded and b.hitstun == 0.0) else maxf(top, before - 4.0 * dt)
@@ -548,6 +567,8 @@ func _kit_move(wish: Vector3, dt: float, recovering: bool) -> void:
 	var falls := true
 	if fighter == "spiderguy":                          # zip reel, swing arc, wall cling (wish into a wall = cling)
 		falls = not Kit.silk_move(b, dt, wish.normalized() if wish.length_squared() > 0.0 else wish, platforms)
+	elif fighter == "captain":                          # THRUST DODGE / ARC BLADE hold his velocity
+		falls = not Kit.cap_move(b, dt)
 	if b.blast_t > 0.0:
 		b.blast_t -= dt
 	elif falls:
@@ -581,6 +602,9 @@ func _kit_spacing(dist: float, dt: float) -> Vector3:
 	if fighter == "spiderguy" and aware and dist > hi:
 		w = _aware_approach(to.normalized(), to, dist, dt)   # vs a caster: sprint in, zig-zag, around orbs
 		_sprinting = true
+	elif fighter == "captain" and dist > hi and rival != null and rival.get("fighter") in ["wizard", "bender"]:
+		w = _aware_approach(to.normalized(), to, dist, dt)   # CAPTAIN vs a caster: sprint in, zig-zag, around orbs
+		_sprinting = true
 	elif dist > hi:
 		w = to.normalized()
 		_sprinting = dist > hi + 3.0
@@ -601,6 +625,8 @@ func _kit_spacing(dist: float, dt: float) -> Vector3:
 func _kit_recover(a: Dictionary) -> Vector3:
 	if fighter == "spiderguy":
 		return _spider_recover(a)
+	if fighter == "captain":
+		return _captain_recover(a)
 	var home := Vector3(-b.pos.x, 0, -b.pos.z).normalized()
 	yaw = atan2(b.pos.x, b.pos.z)                           # face the stage
 	if a.phase != "idle" or b.hitstun > 0.0:
@@ -632,6 +658,7 @@ func _kit_start(a: Dictionary, base: String, dir: String, cd: float, tell := tru
 	a.cd = cd
 	a.no_tell = not tell
 	a.ramp = b.ramp
+	a.hold = 0.0
 
 
 ## Which sideways move sends the target toward its nearest edge.
@@ -778,6 +805,106 @@ func _spider_pick(a: Dictionary, dist: float, dy: float) -> void:
 			_kit_start(a, "special", "down", 0.5)                     # SILK DROP
 		elif dist < 9.0:
 			_kit_start(a, "special", "neutral", 0.4)                  # REEL-IN
+
+
+## MASTER CAPTAIN GUY off the stage (Kit.captain_recovery decides): THRUST DODGE toward home when far out,
+## then the double jump and THRUST HOP below lip height.
+func _captain_recover(a: Dictionary) -> Vector3:
+	var home := Vector3(-b.pos.x, 0, -b.pos.z).normalized()
+	var plan := Kit.captain_recovery(b, a.phase == "idle" and b.hitstun == 0.0, a.dir if a.phase != "idle" else "")
+	yaw = plan.yaw
+	if plan.act == "dodge":
+		_kit_start(a, "special", "right", 0.3, false)             # THRUST DODGE, yawed so it heads home
+	elif plan.act == "jump":
+		b.vel.y = Tune.AIR_JUMP_V
+		b.air_jumps += 1
+	elif plan.act == "hop":
+		_kit_start(a, "special", "up", 0.3, false)                # THRUST HOP
+	return home
+
+
+## Would an ARC BLADE started now end safely on the stage?
+func _cap_lunge_safe() -> bool:
+	var e := b.pos + Combat.fwd_of(yaw) * CAP_LUNGE
+	return absf(e.x) < STAGE.x - 1.0 and absf(e.z) < STAGE.y - 1.0
+
+
+## MASTER CAPTAIN GUY: STOCK SMASH / ARC BLADE toward the edge up close, BURST CARBINE, TUMBLE FRAG and
+## CLING CHARGE at mid range, charged ARC PISTOL shots, edge-guards with bolts and frags, ORBITAL DROP from above.
+func _captain_pick(a: Dictionary, dist: float, dy: float) -> void:
+	var roll: float = rand.call()
+	var hand := Tune.EYE - 0.25
+	if b.grounded and not target.grounded and off_main_stage(target):
+		# they're recovering: a charged bolt, a burst, or a frag where they'll come back
+		if dist < 13.0 and roll < 0.45:
+			_kit_start(a, "special", "neutral", 0.4)              # ARC PISTOL, half charged
+			a.hold = 0.45
+		elif dist < 11.0 and roll < 0.8:
+			_kit_start(a, "normal", "neutral", 0.35)              # BURST CARBINE
+		elif dist < 9.0:
+			pitch = Kit.lob_pitch(dist, dy + 0.5 - hand, 15.0, 22.0)
+			_kit_start(a, "normal", "down", 0.5)                  # TUMBLE FRAG
+		return
+	if target.grounded and dy > 2.5 and dist < 5.0:              # they're up on a platform: jump up after them
+		if b.grounded:
+			b.vel.y = Tune.JUMP_V
+			b.grounded = false
+		elif b.vel.y < 1.0 and b.air_jumps < Tune.MAX_AIR_JUMPS:
+			b.vel.y = Tune.AIR_JUMP_V
+			b.air_jumps += 1
+		cooldown = 0.1
+		return
+	if b.grounded:
+		if not target.grounded and dy > 1.6 and dy < 4.0 and dist < 3.0:
+			if dy < 2.6 and dist < 1.8:
+				_kit_start(a, "normal", "up", 0.4)                # STOCK LIFT: anti-air
+			else:
+				b.vel.y = Tune.JUMP_V                             # hop up after an airborne foe
+				b.grounded = false
+			return
+		if dist < 2.4 and absf(dy) < 1.5:
+			if dy > 0.8:
+				_kit_start(a, "normal", "up", 0.45)               # STOCK LIFT
+			elif target.damage > 90.0 and roll < 0.4 and _cap_lunge_safe():
+				_kit_start(a, "special", _edge_side(), 0.5)       # ARC BLADE through them toward the edge
+			else:
+				_kit_start(a, "normal", _edge_side(), 0.45)       # STOCK SMASH toward the edge
+		elif dy > 1.5 and dist < 1.8:
+			_kit_start(a, "normal", "up", 0.45)                   # STOCK LIFT: anti-air
+		elif dist < 4.5 and absf(dy) < 1.2 and roll < 0.4 and _cap_lunge_safe():
+			_kit_start(a, "special", _edge_side(), 0.5)           # ARC BLADE: lunge in
+		elif dist < 4.5 and roll < 0.75:
+			cooldown = 0.1                                        # step in for the STOCK SMASH
+		elif target.damage > 100.0 and dist < 13.0 and roll < 0.6:
+			if roll < 0.4:
+				_kit_start(a, "special", "neutral", 0.5)          # ARC PISTOL, full charge: the finisher
+				a.hold = Kit.CHARGE_FULL
+			else:
+				pitch = Kit.lob_pitch(dist, dy + 0.9 - hand, 17.0, 18.0)
+				_kit_start(a, "special", "down", 0.6)             # CLING CHARGE at them
+		elif dist > 11.0:
+			if roll < 0.5:
+				_kit_start(a, "normal", "neutral", 0.4)           # BURST CARBINE while closing in
+		elif roll < 0.3:
+			_kit_start(a, "normal", "neutral", 0.4)               # BURST CARBINE
+		elif roll < 0.5 and target.grounded:
+			pitch = Kit.lob_pitch(maxf(1.0, dist - 1.0), dy + 0.2 - hand, 15.0, 22.0)
+			_kit_start(a, "normal", "down", 0.6)                  # TUMBLE FRAG (lands short, rolls to them)
+		elif roll < 0.65:
+			pitch = Kit.lob_pitch(dist, dy + 0.9 - hand, 17.0, 18.0)
+			_kit_start(a, "special", "down", 0.7)                 # CLING CHARGE at them
+		else:
+			_kit_start(a, "special", "neutral", 0.5)              # ARC PISTOL, charged
+			a.hold = 0.2 + 0.6 * rand.call()
+	else:
+		if dist < 2.3 and absf(dy) < 2.0:
+			_kit_start(a, "normal", _edge_side(), 0.4)            # STOCK SMASH (air)
+		elif dy > 1.0 and dist < 1.8:
+			_kit_start(a, "normal", "up", 0.4)                    # STOCK LIFT (air)
+		elif dy < -1.5 and dist < 1.6 and not off_main_stage(b):
+			_kit_start(a, "special", "down", 0.6)                 # ORBITAL DROP
+		elif dist < 10.0:
+			_kit_start(a, "normal", "neutral", 0.4)               # BURST CARBINE
 
 
 func _wizard_pick(a: Dictionary, dist: float, dy: float) -> void:

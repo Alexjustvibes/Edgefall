@@ -18,6 +18,9 @@ extends Node3D
 ##   patch  = an ice patch on the floor; the target standing on it slides and takes more knockback (rime root)
 ##   trap   = SPIDER-GUY's TRIPLINE: strung where your crosshair meets the floor, arms after `delay`, and the
 ##            first grounded target to stand in it is hit (rooted). "shot" with silk = his silk globs and nets.
+##   frag   = MASTER CAPTAIN GUY's TUMBLE FRAG: bounces on the stage, goes off after a fixed fuse (area blast)
+##   cling  = his CLING CHARGE: sticks to the foe or the floor, goes off a fixed delay later
+##            "shot" with burst + gap = his BURST CARBINE rounds; with a "charge" move = his ARC PISTOL bolt
 ## Spec extras: hand = "wand" (cast from the right hand), max_alive = how many of this spell may exist
 ## at once (the oldest is removed), kb_travel = knock back along the spell's travel direction,
 ## kb_away = knock back away from the spell's centre, bounces = how many times it rebounds off the
@@ -91,6 +94,9 @@ func cast(owner: Body, yaw: float, pitch: float, target: Body, fighter: String, 
 		"shot":
 			_cast_shots(s, m, owner, look, fwd, right, dir)
 			return
+		"frag", "cling":                              # MASTER CAPTAIN GUY's grenades: thrown along your aim
+			s.vel = look * spec.speed
+			s.stuck = ""
 		"pillar":                                     # where your crosshair meets your floor (level aim = max range)
 			var d: float = spec.max
 			if look.y < -0.02:
@@ -133,7 +139,8 @@ func _cast_shots(base: Dictionary, m: Dictionary, owner: Body, look: Vector3, fw
 		var t_cross: float = spec.cross / (speed * cos(swing))
 		side_acc = 2.0 * speed * sin(swing) / t_cross
 	var n: int = spec.get("count", 1)
-	for k in n:
+	var rounds: int = spec.get("burst", 1)                  # MASTER CAPTAIN GUY's BURST CARBINE: rounds in a row
+	for k in n * rounds:
 		var v := aimv.rotated(Vector3.UP, sgn * swing)
 		if n > 1:
 			v = v.rotated(Vector3.UP, deg_to_rad(spec.spread) * (k - (n - 1) / 2.0))
@@ -141,6 +148,12 @@ func _cast_shots(base: Dictionary, m: Dictionary, owner: Body, look: Vector3, fw
 		s.vel = v * speed + Vector3.UP * spec.get("loft", 0.0)
 		s.acc = Vector3(0, spec.get("curve_up", 0.0) - spec.get("grav", 0.0), 0) + right * sgn * side_acc
 		s.pos = (base.pos as Vector3) + v * spec.get("lead", 0.0)
+		if rounds > 1:                                      # round k leaves the muzzle k × gap later, from wherever you are
+			s.delay = k * spec.gap
+			s.rel = (s.pos as Vector3) - owner.pos
+		if m.has("charge"):                                 # ARC PISTOL: the bolt grows with its charge
+			s.charge = owner.charge
+			s.r = lerpf(spec.radius, spec.radius_max, owner.charge)
 		s.base = s.pos
 		s.node = _make_visual(s)
 		live.append(s)
@@ -175,6 +188,95 @@ func _tick_patch(s: Dictionary, i: int) -> void:
 		live.remove_at(i)
 
 
+## MASTER CAPTAIN GUY's grenades.
+##   frag  (TUMBLE FRAG): flies under gravity, bounces off floors (vertical speed × bounce, horizontal × keep;
+##         a soft landing under 3 m/s just rolls and slows), and goes off `fuse` s after the throw wherever it is.
+##   cling (CLING CHARGE): flies under gravity; touching the foe = stuck to them; touching a floor or the stage's
+##         side = stuck there. It goes off `fuse` s after sticking, or when its `life` of flight runs out.
+## Going off: stuck to the foe = it hits them (unless they're evading); otherwise everyone's capsule within
+## `blast` m of it is hit, blown away from it. The thrower is never hurt. The flash shows for BOOM_SHOW s.
+const BOOM_SHOW := 0.18
+func _tick_grenade(s: Dictionary, i: int, dt: float) -> void:
+	var spec: Dictionary = s.spec
+	var tgt: Body = s.target
+	if s.has("boom_t"):                                  # gone off: the flash fades, then it's removed
+		s.boom_t += dt
+		_update_visual(s)
+		if s.boom_t >= BOOM_SHOW:
+			if s.node:
+				s.node.queue_free()
+			live.remove_at(i)
+		return
+	if s.stuck == "foe":
+		s.pos = tgt.pos + Vector3(0, 1.0, 0)
+	elif s.stuck == "":
+		var before: Vector3 = s.pos
+		s.vel.y -= spec.grav * dt
+		s.pos += s.vel * dt
+		var fl := _ground_under(before, s.pos)
+		if not is_nan(fl):
+			s.pos.y = fl
+			if s.shape == "cling":
+				_stick(s, "floor")
+			elif s.vel.y < -3.0:                         # a frag bounces ...
+				s.vel.y = -s.vel.y * spec.bounce
+				s.vel.x *= spec.keep
+				s.vel.z *= spec.keep
+				s.bounces = s.get("bounces", 0) + 1
+			else:                                        # ... then rolls to a stop
+				s.vel.y = 0.0
+				s.vel.x *= maxf(0.0, 1.0 - 4.0 * dt)
+				s.vel.z *= maxf(0.0, 1.0 - 4.0 * dt)
+		elif _in_solid(s.pos):                           # into the stage's side
+			s.pos = before
+			if s.shape == "cling":
+				_stick(s, "floor")
+			else:
+				s.vel.x *= -0.4
+				s.vel.z *= -0.4
+		if s.shape == "cling" and s.stuck == "" and _touches(s, tgt):
+			_stick(s, "foe")
+			s.pos = tgt.pos + Vector3(0, 1.0, 0)
+	if Kit.fuse_left(s) <= 0.0:
+		_detonate(s)
+	_update_visual(s)
+
+
+func _stick(s: Dictionary, what: String) -> void:
+	s.stuck = what
+	s.stick_t = s.t
+	s.vel = Vector3()
+
+
+func _detonate(s: Dictionary) -> void:
+	var tgt: Body = s.target
+	var spec: Dictionary = s.spec
+	var p: Vector3 = s.pos
+	var hit_it := false
+	var kyaw: float = s.yaw                              # stuck to them: blown along the throw
+	if s.stuck == "foe":
+		hit_it = tgt != null and tgt.invuln <= 0.0
+	else:
+		hit_it = _in_blast(p, spec.blast, tgt)
+		if hit_it and Vector2(tgt.pos.x - p.x, tgt.pos.z - p.z).length() > 0.01:
+			kyaw = atan2(-(tgt.pos.x - p.x), -(tgt.pos.z - p.z))   # blown away from the blast
+	s.boom_t = 0.0
+	s.vel = Vector3()
+	if hit_it:
+		var kb := Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter)
+		var dealt := float(Combat.move(s.fighter, s.kind, s.dir).dmg)
+		hit.emit(kb, Combat.is_special(s.kind), dealt, Combat.move_name(s.kind, s.dir, s.fighter))
+		struck.emit(tgt, kb, Combat.is_special(s.kind), dealt)
+
+
+## Is `tgt`'s capsule within `r` m of point `p`?
+func _in_blast(p: Vector3, r: float, tgt: Body) -> bool:
+	if tgt == null or tgt.invuln > 0.0:
+		return false
+	var closest := Vector3(tgt.pos.x, clampf(p.y, tgt.pos.y, tgt.pos.y + Tune.HEIGHT), tgt.pos.z)
+	return p.distance_to(closest) <= r + BODY_R
+
+
 ## A gust (the Bender's wind melee) catches his own QUARRY SHOTs out in front of him and slings them
 ## along his aim: faster, flatter, and +3% on the hit.
 func gust(owner: Body, yaw: float, pitch: float) -> void:
@@ -202,6 +304,16 @@ func tick(dt: float) -> void:
 		if s.shape == "patch":
 			_tick_patch(s, i)
 			continue
+		if s.shape == "frag" or s.shape == "cling":
+			_tick_grenade(s, i, dt)
+			continue
+		if s.has("rel") and s.t < s.delay:          # a BURST CARBINE round still in the gun
+			if s.owner.hitstun > 0.0:                  # the CAPTAIN got hit: the rest of the burst is cancelled
+				if s.node:
+					s.node.queue_free()
+				live.remove_at(i)
+				continue
+			s.pos = s.owner.pos + s.rel
 		if (s.shape == "pillar" or s.shape == "trap") and s.get("no_ground", false):
 			if s.node:                                 # nothing under the spot: it fizzles
 				s.node.queue_free()
@@ -264,6 +376,9 @@ func tick(dt: float) -> void:
 				dealt = Kit.last_dealt
 				if s.spec.has("patch") and tgt.grounded:
 					_spawn_patch(s, Vector3(tgt.pos.x, tgt.pos.y, tgt.pos.z))
+			elif m.has("charge"):                       # MASTER CAPTAIN GUY's ARC PISTOL: the bolt's charge sets its power
+				kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter, s.charge)
+				dealt = Kit.charged(m, s.charge).dmg
 			else:
 				kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter)
 				dealt = float(m.dmg)
@@ -543,6 +658,48 @@ func _make_visual(s: Dictionary) -> Node3D:
 				strand.position.y = 0.04
 				strand.rotation.y = k * PI / 3.0
 				root.add_child(strand)
+		"frag", "cling":                                 # MASTER CAPTAIN GUY's grenades + the flash when they go off
+			var shell := MeshInstance3D.new()
+			shell.name = "Shell"
+			var gm2 := SphereMesh.new()
+			gm2.radius = s.r
+			gm2.height = s.r * (1.5 if s.shape == "frag" else 2.0)
+			gm2.radial_segments = 10
+			gm2.rings = 5
+			shell.mesh = gm2
+			if s.shape == "frag":                       # a dark slate body with a glowing orange band
+				var fm2 := StandardMaterial3D.new()
+				fm2.albedo_color = Color("#3a4048")
+				fm2.roughness = 0.6
+				fm2.metallic = 0.4
+				shell.material_override = fm2
+				var band := MeshInstance3D.new()
+				var bm3 := CylinderMesh.new()
+				bm3.top_radius = s.r * 1.02
+				bm3.bottom_radius = s.r * 1.02
+				bm3.height = s.r * 0.35
+				band.mesh = bm3
+				band.material_override = _glow_mat(color, 0.9)
+				shell.add_child(band)
+			else:                                       # a glowing charge: pale blue shell, white core
+				shell.material_override = _glow_mat(color, 0.75)
+				var core2 := MeshInstance3D.new()
+				var cm3 := SphereMesh.new()
+				cm3.radius = s.r * 0.45
+				cm3.height = s.r * 0.9
+				core2.mesh = cm3
+				core2.material_override = _glow_mat("#ffffff", 0.95)
+				shell.add_child(core2)
+			root.add_child(shell)
+			var flash := MeshInstance3D.new()            # the blast (hidden until it goes off)
+			flash.name = "Boom"
+			var bmesh := SphereMesh.new()
+			bmesh.radius = s.spec.blast
+			bmesh.height = s.spec.blast * 2.0
+			flash.mesh = bmesh
+			flash.material_override = _glow_mat("#ffb070", 0.5)
+			flash.visible = false
+			root.add_child(flash)
 		"shot" when s.spec.get("silk", false):          # SPIDER-GUY's silk: a pale glob, or a flat spread net
 			var glob := MeshInstance3D.new()
 			var gm := SphereMesh.new()
@@ -722,6 +879,16 @@ func _update_visual(s: Dictionary) -> void:
 			col.scale = Vector3(1, maxf(0.01, rise * fade), 1)
 			col.position.y = s.spec.height * col.scale.y / 2.0
 			(n.get_node("Mark") as Node3D).visible = age < 0.05
+		"frag", "cling":                           # blinks faster as the fuse runs down; then the blast flash
+			var shell: Node3D = n.get_node("Shell")
+			var boom: Node3D = n.get_node("Boom")
+			if s.has("boom_t"):
+				shell.visible = false
+				boom.visible = true
+				boom.scale = Vector3.ONE * (0.3 + 0.7 * clampf(s.boom_t / BOOM_SHOW, 0.0, 1.0))
+			else:
+				var left := Kit.fuse_left(s)
+				shell.scale = Vector3.ONE * (1.0 + (0.25 if fmod(left, 0.3 if left > 0.4 else 0.1) < 0.05 else 0.0))
 		"patch":                                   # melts away in its last half-second
 			n.scale = Vector3.ONE * clampf((s.life - s.t) / 0.5, 0.05, 1.0)
 		"trap":                                    # armed: brighter; fades in its last half-second
@@ -729,6 +896,8 @@ func _update_visual(s: Dictionary) -> void:
 			n.scale = Vector3.ONE * (1.0 if armed else 0.6 + 0.4 * s.t / maxf(0.01, s.delay)) \
 				* clampf((s.life + s.delay - s.t) / 0.5, 0.05, 1.0)
 		"stream", "homing", "shot":                # point along the way it's flying
+			if s.has("rel"):                       # a BURST CARBINE round: hidden until it leaves the gun
+				n.visible = s.t >= s.delay
 			if s.vel.length() > 0.01:
 				n.look_at(s.pos + s.vel, Vector3.UP if absf(s.vel.normalized().y) < 0.99 else Vector3.FORWARD)
 			n.scale = Vector3.ONE * clampf(age / 0.06, 0.3, 1.0)

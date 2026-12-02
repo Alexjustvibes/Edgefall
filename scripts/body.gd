@@ -42,10 +42,21 @@ var swing_air := false              # ... started in the air (dips first) or fro
 var cling_t := 0.0                  # clinging to a wall: s left
 var cling_n := Vector3()            # ... the wall's outward normal
 var clings := 0                     # clings used this trip into the air
+# ---- MASTER CAPTAIN GUY (see Kit). All zero/false for anyone else ----
+var armored := false                # MASTER CAPTAIN GUY himself: heavy armor (×0.95 knockback) + the BARRIER
+var barrier := 0.0                  # BARRIER points left (0..Kit.BARRIER_MAX)
+var barrier_wait := 0.0             # s until the BARRIER starts recharging (reset by every hit taken)
+var charge := 0.0                   # ARC PISTOL: the charge (0-1) of the bolt being fired
+var thrust_t := 0.0                 # THRUST DODGE / ARC BLADE: s of thrust left
+var thrust_v := Vector3()           # ... the velocity it holds you at
 
 
 ## Drop every element status (respawn, new match).
 func clear_status() -> void:
+	barrier = Kit.BARRIER_MAX if armored else 0.0   # a CAPTAIN comes back with a full BARRIER
+	barrier_wait = 0.0
+	thrust_t = 0.0
+	charge = 0.0
 	root_t = 0.0
 	iced_t = 0.0
 	scorch_t = 0.0

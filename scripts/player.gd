@@ -63,6 +63,10 @@ func set_fighter(f: String) -> void:
 	fighter = f
 	b.light = f == "spiderguy"        # SPIDER-GUY: light, and has the HUNCH sense
 	b.hunch = f == "spiderguy"
+	b.armored = false                  # (picking someone else after MASTER CAPTAIN GUY drops his armor)
+	b.barrier = 0.0
+	if f == "captain":                 # MASTER CAPTAIN GUY: heavy armor and a full BARRIER
+		Kit.cap_init(b)
 	if rig.has("root") and rig.root:
 		rig.root.free()
 	rig = Rigs.build(f, cam)
@@ -81,6 +85,8 @@ func set_fighter(f: String) -> void:
 
 
 func _rest(wand: bool) -> Dictionary:
+	if fighter == "captain":
+		return Fighters.CAP_PISTOL_REST if wand else Fighters.CAP_REST
 	if fighter == "spiderguy":
 		return Fighters.SPG_SPINNER_REST if wand else Fighters.SPG_REST
 	if fighter == "bender":
@@ -91,6 +97,8 @@ func _rest(wand: bool) -> Dictionary:
 
 
 func _poses(wand: bool) -> Dictionary:
+	if fighter == "captain":
+		return Fighters.CAP_PISTOL_POSES if wand else Fighters.CAP_POSES
 	if fighter == "spiderguy":
 		return Fighters.SPG_SPINNER_POSES if wand else Fighters.SPG_POSES
 	if fighter == "bender":
@@ -102,7 +110,7 @@ func _poses(wand: bool) -> Dictionary:
 
 ## Wizard specials are cast with the wand (right hand), the Bender's with his focus hand; the rest use the main hand.
 func _uses_wand(kind: String) -> bool:
-	return (fighter == "wizard" or fighter == "bender" or fighter == "spiderguy") and Combat.is_special(kind)
+	return (fighter == "wizard" or fighter == "bender" or fighter == "spiderguy" or fighter == "captain") and Combat.is_special(kind)
 
 
 func _show_tool(tool: String) -> void:
@@ -220,6 +228,7 @@ func start_aim(kind: String) -> bool:
 	aim.x = 0.0
 	aim.y = 0.0
 	aim.dir = "neutral"
+	aim.held = 0.0                     # s the aim has been held (MASTER CAPTAIN GUY's ARC PISTOL charges with it)
 	return true
 
 
@@ -262,6 +271,8 @@ func release_aim() -> Dictionary:
 	swing.hit_done = false
 	if fighter == "bender":
 		swing.ramp = b.ramp                   # RIME DART: this shot's timing uses the chain so far
+	if fighter == "captain":
+		b.charge = clampf(aim.get("held", 0.0) / Kit.CHARGE_FULL, 0.0, 1.0)   # ARC PISTOL: held longer = stronger
 	name_hold = 0.45
 	swung.emit(Combat.is_special(kind))
 	_show_tool(Combat.move(fighter, kind, aim.dir).get("tool", "dagger"))
@@ -299,8 +310,8 @@ func update_swing(dt: float) -> void:
 		elif fighter == "bender":
 			Kit.windup_fx(b, m)                              # STONESKIN brace, hang before a hop/dash/slam
 			_elem_glow(m.get("elem", ""), 0.5)
-		elif fighter == "spiderguy":
-			Kit.windup_fx(b, m)                              # hang before a zip / swing / dive
+		elif fighter == "spiderguy" or fighter == "captain":
+			Kit.windup_fx(b, m)                              # hang before a zip / swing / dive / hop / dodge / drop
 		if swing.t >= A.windup:
 			swing.phase = "active"
 			swing.t = 0.0
@@ -325,6 +336,8 @@ func update_swing(dt: float) -> void:
 				Kit.active_fx(b, m, yaw, pitch, projectiles, opponent, fighter, swing.dir)
 			elif fighter == "spiderguy":                          # TETHER ZIP, LOOP SWING, DIVE KICK
 				Kit.silk_active_fx(b, m, yaw, pitch, platforms, swing.dir)
+			elif fighter == "captain":                            # THRUST HOP / DODGE, ARC BLADE, ORBITAL DROP
+				Kit.cap_active_fx(b, m, yaw, swing.dir)
 	elif swing.phase == "active":
 		_apply_pose(Combat.lerp_pose(wind, end, Combat.ease_out(minf(1.0, swing.t / A.active))), wand)
 		_glow(hot, wand)
@@ -427,6 +440,11 @@ func do_jump() -> void:
 
 ## One physics tick. `inp` = {w, a, s, d, sprint, jump}. Also driven directly by the parity test.
 func sim_step(dt: float, inp: Dictionary) -> void:
+	if fighter == "captain":                # MASTER CAPTAIN GUY: armor, BARRIER recharge, ARC PISTOL charge
+		Kit.cap_init(b)
+		Kit.barrier_tick(b, dt)
+		if aim.active:
+			aim.held = aim.get("held", 0.0) + dt
 	if b.held_t > 0.0:                      # caught in a grab: frozen until it ends or you're hit out
 		b.held_t -= dt
 		b.pos = b.held_pos
@@ -500,6 +518,8 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 	var falls := true
 	if fighter == "spiderguy":                           # zip reel, swing arc, wall cling
 		falls = not Kit.silk_move(b, dt, wish, platforms)
+	elif fighter == "captain":                           # THRUST DODGE / ARC BLADE hold your velocity
+		falls = not Kit.cap_move(b, dt)
 	if b.blast_t > 0.0:                                  # mid BLAST-OFF: a missile, gravity waits
 		b.blast_t -= dt
 	elif falls:

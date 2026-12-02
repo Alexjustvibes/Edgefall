@@ -356,3 +356,54 @@ A fourth fighter: **SPIDER-GUY**, a light, quick acrobat with silk lines. His le
 **Not done here:** nobody has played it yet; screenshots only show the select and fight screens.
 
 **Next:** 🧑 pick SPIDER-GUY (and split screen) and judge the looks, the zip/cling recovery and the HUNCH tell; then judge whether the zoner match-ups feel fair.
+
+---
+
+## Bonus: MASTER CAPTAIN GUY, a Fifth Fighter 🪖💥🤖
+**2026-12-02**
+
+A fifth fighter: **MASTER CAPTAIN GUY** (`CAPTAIN` on the HUD), an armored super-soldier. His left hand works a compact carbine (bursts, rifle-butt hits, frag grenades); his right hand holds the ARC PISTOL, which fires every special. Same controls as everyone else; the only new input idea is that holding the ARC PISTOL aim longer charges the shot. The full moveset and every exact rule are in `design/CAPTAIN.md`.
+
+**What makes him different:**
+- **Heavy:** ×0.95 knockback taken, walk 7.6 / sprint 11.4, air control 20. Good damage per hit (STOCK SMASH 10%, ARC BLADE / CLING CHARGE / ORBITAL DROP 12%).
+- **BARRIER:** a 30-point recharging shield. While it has charge it soaks 50% of each hit's damage and cuts knockback ×0.80. Every hit resets a 3 s delay, then it refills at 16 points/s. When it's empty it's just empty: no stun. The HUD shows a `BARRIER ▮▮▮▯▯` bar for a CAPTAIN player (each half in split screen) and `◈ n` next to a CAPTAIN opponent. The bot has it too.
+- **Guns and grenades, no hitscan:** BURST CARBINE fires 3 real rounds 0.08 s apart. The ARC PISTOL bolt goes from 4% to 12% as you hold the aim (capped at 0.9 s). The TUMBLE FRAG bounces and goes off 1.2 s after the throw (2.6 m blast). The CLING CHARGE sticks to the foe, or to the floor, and goes off 0.9 s later.
+- **Close and air:** STOCK SMASH (a slow, strong rifle-butt swing), STOCK LIFT (anti-air), ARC BLADE (a ~4 m forward lunge-slash), ORBITAL DROP (dive: spike on contact, 3 m shockwave on landing).
+- **Recovery:** THRUST DODGE (an air dash slanted 40° forward, 0.15 s evasion) + double jump + THRUST HOP (boost jump).
+- **Looks:** slate grey armor, white trim, a wide orange visor; simple shapes. Original move names only.
+
+**Built along the way:** CAPTAIN's rules in `kit.gd` (`armored_hit`, `barrier_tick`, `charged_hit`, `cap_active_fx`, `cap_move`, and `captain_recovery`, a recovery plan shared by the bot and the sim), two projectile shapes (**frag**, **cling**) plus burst rounds and a charged bolt, a first-person rig and a split-screen body, HUD lines, the menu and split-screen pick, and kit mode for the bot. Every shared-code hook is gated on CAPTAIN's own move keys, projectile shapes or Body fields (`armored` exists only on a CAPTAIN's body). Hits on anyone else go through exactly the old code.
+
+**Bugs found on the way:**
+- **Menu leak (caught by versus_test):** cycling a player *through* CAPTAIN left the armor flag on, so a hammer P2 had a BARRIER. `set_fighter` now clears it; captain_test checks it.
+- **A platform stalemate (sim):** the hammer bot stood on a floating platform while CAPTAIN swung STOCK LIFT from 4.5 m below for 240 s. The CAPTAIN auto-player and bot now jump up after a foe on a platform.
+
+**Balance (same 8 seeds):** auto-player vs the bot **8/8**, 54 s, 9 hits taken per match.
+
+| Head-to-head (bot.gd on both sides, 16 matches) | Wins | Avg match | Stocks left |
+|---|---|---|---|
+| CAPTAIN vs Hammer | 16/16 | 64 s | 2.9 vs 0.0 |
+| CAPTAIN vs Wizard | 10/16 (4 losses, 2 timeouts) | 211 s | 1.0 vs 0.4 |
+| CAPTAIN vs Bender | 9/16 (4 losses, 3 timeouts) | 218 s | 1.1 vs 0.5 |
+| CAPTAIN vs SPIDER-GUY | 9/16 (1 loss, 6 timeouts) | 224 s | 1.2 vs 0.4 |
+
+**Tuning (CAPTAIN only):** the first version was a wall: BARRIER 40 at ×0.70 with ×0.92 armor gave 4 / 2 / 14 wins and mostly timeouts. Changes: BARRIER 40 → 30 at ×0.80, armor ×0.95, stronger ranged finishers (full ARC PISTOL growth 0.19, FRAG 7.5/0.16, CLING growth 0.17, STOCK SMASH 7.5/0.17), and a smarter bot (full-charge bolts at KO %, zig-zag approach vs casters, platform jumps). Full history in `design/CAPTAIN.md`.
+
+**Tests:** new `tests/captain_test.gd` (**47/47**) covers:
+- every move's hit, damage and direction;
+- the 3-round burst, including its spacing and cancellation;
+- the ARC PISTOL charge at 0 / 0.45 / 0.9 / 2 s;
+- the frag's bounce, fuse, blast and no contact detonation;
+- the cling charge stuck to a moving foe, on the floor, out of range, and against an evading foe;
+- every BARRIER rule;
+- the ARC BLADE's travel and hit, ORBITAL DROP's spike and shockwave, the HOP/DODGE once-per-air rule and the evasion;
+- recovery from 6 / 12 / 9 m out;
+- the roster entry.
+
+`balance_sim.gd` gets a CAPTAIN line and four CAPTAIN head-to-head rows, appended. **Hammer, Wizard, Bender and SPIDER-GUY are byte-identical:** all four balance lines and the six existing head-to-head rows match the pre-change log exactly. So do aim, bender (46/46), fight, float, grab, match, parity, spells, wand and wizard.
+
+Two existing test lines change only because the roster grew: `spiderguy_test`'s roster check now asks for "at least 4" (it prints `#4 of 5`), and `versus_test` laps 5 fighters (P2 still lands on the hammer). The known noise is still there: `sfx_test` timing, `pad_test`'s stick/flick lines, and `versus_test`'s P2 flick line all vary between repeated runs of the same code.
+
+**Not done here:** nobody has played it yet, and there are no screenshots (headless).
+
+**Next:** 🧑 pick MASTER CAPTAIN GUY (and split screen) and judge the looks, the grenades' timing, the charge feel and whether the BARRIER reads clearly; then judge the SPIDER-GUY match-up (many timeouts).

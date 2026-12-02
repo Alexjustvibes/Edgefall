@@ -416,7 +416,7 @@ func _init() -> void:
 			toward = p.b.vel
 	o.append(check(toward.x < 0.0, "HUNCH sidestep near the +x edge goes toward the middle (%.1f m/s in x)" % toward.x))
 
-	o.append(check(Fighters.ORDER.size() == 4 and Fighters.ORDER[3] == "spiderguy" and Fighters.INFO.spiderguy.name == "SPIDER-GUY" \
+	o.append(check(Fighters.ORDER.size() >= 4 and Fighters.ORDER[3] == "spiderguy" and Fighters.INFO.spiderguy.name == "SPIDER-GUY" \
 		and Combat.move_name("specialAir", "up", "spiderguy") == "TETHER ZIP",
 		"roster: %s (#%d of %d), recovery %s" % [Fighters.INFO.spiderguy.name, Fighters.ORDER.find("spiderguy") + 1, Fighters.ORDER.size(), Combat.move_name("specialAir", "up", "spiderguy")]))
 	print("SPIDERGUY %d/%d\n  " % [passes, checks] + "\n  ".join(o))

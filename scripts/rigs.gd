@@ -9,6 +9,8 @@ static func build(fighter: String, cam: Node3D) -> Dictionary:
 		return build_bender(cam)
 	if fighter == "spiderguy":
 		return build_spiderguy(cam)
+	if fighter == "captain":
+		return build_captain(cam)
 	return build_wizard(cam) if fighter == "wizard" else build_hammer(cam)
 
 
@@ -45,6 +47,43 @@ static func build_spiderguy(cam: Node3D) -> Dictionary:
 	_mesh(spinner, _cyl(0.008, 0.014, 0.05, 8), nozzle, Vector3(0, 0.045, -0.07), Vector3(PI / 2, 0, 0))
 	return {"root": root, "pivot": pivot, "base_z": -0.3, "glow": glow,
 		"wand_pivot": spinner, "wand_base_z": -0.3, "wand_glow": nozzle, "dagger": null, "tome": null}
+
+
+## MASTER CAPTAIN GUY: slate grey armored gauntlets with white trim. The left hand holds a compact carbine
+## (boxy receiver, short barrel, a stock), whose muzzle glows orange on swings; the right holds the ARC PISTOL,
+## whose emitter glows. Simple original shapes only.
+static func build_captain(cam: Node3D) -> Dictionary:
+	var root := Node3D.new()
+	cam.add_child(root)
+	var armor := _mat(Fighters.CAP_ARMOR, 0.55, 0.35)
+	var trim := _mat(Fighters.CAP_TRIM, 0.5)
+	var gun := _mat("#2b2f35", 0.6, 0.4)
+
+	var pivot := Node3D.new()                                   # left hand: the carbine
+	pivot.position = Vector3(-0.2, -0.27, -0.32)
+	root.add_child(pivot)
+	_mesh(pivot, _cyl(0.058, 0.07, 0.24), armor, Vector3(0.02, -0.03, 0.09), Vector3(PI / 2, 0, 0))   # armored forearm
+	_mesh(pivot, _box(0.13, 0.012, 0.16), trim, Vector3(0.02, 0.035, 0.09))                         # white stripe
+	_mesh(pivot, _box(0.1, 0.05, 0.11), armor, Vector3(0, 0, -0.07))                                # gauntlet
+	_mesh(pivot, _box(0.07, 0.09, 0.34), gun, Vector3(0.05, 0.06, -0.16))                           # receiver
+	_mesh(pivot, _box(0.05, 0.06, 0.14), gun, Vector3(0.05, 0.04, 0.08))                            # stock
+	_mesh(pivot, _cyl(0.014, 0.014, 0.16, 8), gun, Vector3(0.05, 0.08, -0.4), Vector3(PI / 2, 0, 0)) # barrel
+	_mesh(pivot, _box(0.072, 0.012, 0.2), trim, Vector3(0.05, 0.11, -0.16))                         # top rail
+	var glow := _glow_mat(Fighters.CAP_VISOR, 0.3, 0.0)         # the muzzle: orange on swings
+	_mesh(pivot, _cyl(0.018, 0.018, 0.02, 8), glow, Vector3(0.05, 0.08, -0.49), Vector3(PI / 2, 0, 0))
+
+	var pistol := Node3D.new()                                  # right hand: the ARC PISTOL
+	pistol.position = Vector3(0.23, -0.27, -0.3)
+	root.add_child(pistol)
+	_mesh(pistol, _cyl(0.058, 0.07, 0.24), armor, Vector3(-0.02, -0.03, 0.09), Vector3(PI / 2, 0, 0))
+	_mesh(pistol, _box(0.13, 0.012, 0.16), trim, Vector3(-0.02, 0.035, 0.09))
+	_mesh(pistol, _box(0.1, 0.05, 0.11), armor, Vector3(0, 0, -0.07))
+	_mesh(pistol, _box(0.05, 0.07, 0.18), gun, Vector3(0, 0.05, -0.14))                           # pistol body
+	_mesh(pistol, _box(0.054, 0.02, 0.06), trim, Vector3(0, 0.09, -0.08))
+	var emitter := _glow_mat("#7fd4ff", 0.2, 0.0)                # the emitter: glows on specials
+	_mesh(pistol, _cyl(0.02, 0.026, 0.04, 8), emitter, Vector3(0, 0.055, -0.25), Vector3(PI / 2, 0, 0))
+	return {"root": root, "pivot": pivot, "base_z": -0.32, "glow": glow,
+		"wand_pivot": pistol, "wand_base_z": -0.3, "wand_glow": emitter, "dagger": null, "tome": null}
 
 
 ## The Bender: wrapped forearms in a slate-teal robe. The left hand is open (darts, swats, lobs);

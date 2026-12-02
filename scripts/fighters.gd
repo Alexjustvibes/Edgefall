@@ -9,12 +9,13 @@ class_name Fighters
 ##   tool   = which prop the left hand shows: "dagger" | "tome" | "palm"
 ##   todo   = "MQ2"/"MQ3"/… : the move is named and animates, but doesn't hit until that checkpoint
 
-const ORDER := ["hammer", "wizard", "bender", "spiderguy"]
+const ORDER := ["hammer", "wizard", "bender", "spiderguy", "captain"]
 
 # Movement stats per fighter (anything not listed uses the hammer's numbers in Tune).
 # The Bender's wind gives him a little more air control (AIR_ACCEL is 22 for everyone else).
-# SPIDER-GUY is quick on his feet and steers hard in the air.
-const STATS := {"bender": {"air_accel": 26.0}, "spiderguy": {"walk": 8.6, "sprint": 12.6, "air_accel": 30.0}}
+# SPIDER-GUY is quick on his feet and steers hard in the air. MASTER CAPTAIN GUY is heavy: a bit slower.
+const STATS := {"bender": {"air_accel": 26.0}, "spiderguy": {"walk": 8.6, "sprint": 12.6, "air_accel": 30.0},
+	"captain": {"walk": 7.6, "sprint": 11.4, "air_accel": 20.0}}
 
 # name = menus and results, short = tight HUD spots
 const INFO := {
@@ -24,6 +25,8 @@ const INFO := {
 		"blurb": "Stone, rime, cinder and gust: four elements, one pair of hands. Curve your shots with the drag."},
 	"spiderguy": {"name": "SPIDER-GUY", "short": "SPIDER-GUY",
 		"blurb": "A light, quick acrobat with silk lines: snare, reel them in, zip to the ledge. A hunch warns him of hits."},
+	"captain": {"name": "MASTER CAPTAIN GUY", "short": "CAPTAIN",
+		"blurb": "An armored super-soldier: burst carbine, charged arc pistol, grenades, an arc blade. A barrier soaks hits."},
 }
 
 # ---------- the Wizard-Ranger ----------
@@ -380,3 +383,122 @@ const SPG_SPINNER_POSES := WAND_POSES
 # His palette: charcoal suit, teal accents (gloves, wrist spinners, goggles)
 const SPG_SUIT := "#2a2e35"
 const SPG_TEAL := "#22c4b0"
+
+
+# ---------- MASTER CAPTAIN GUY ----------
+# An armored super-soldier. Heavy (×0.95 knockback taken), a little slower on his feet and in the air, good
+# damage per hit. The left hand works a compact carbine (BURST CARBINE, the rifle-butt STOCK moves, the TUMBLE
+# FRAG); the right hand holds the ARC PISTOL, which fires the specials. A recharging BARRIER soaks half of the
+# damage he takes and cuts knockback while it has charge (exact rules in Kit). No stuns anywhere.
+# Captain-only move keys (read by Kit / projectiles; nobody else's moves have them):
+#   charge  = ARC PISTOL: power grows with how long the aim was held (dmg/base/growth → *_max at full charge)
+#   hop     = THRUST HOP (boost jump)   dash = THRUST DODGE (air dash with a short evasion)
+#   lunge   = ARC BLADE (a forward dash slash)   slam = ORBITAL DROP (the Bender's slam rules, its own numbers)
+# Projectile shapes: "shot" with burst + gap (three rounds in quick succession), "frag" (bounces, fixed fuse,
+# area blast) and "cling" (sticks to the foe or the floor, then goes off after a fixed delay).
+
+const CAP_ATTACKS := {
+	"normal": {"neutral": "BURST CARBINE", "up": "STOCK LIFT", "down": "TUMBLE FRAG", "left": "STOCK SMASH ←", "right": "STOCK SMASH →",
+		"windup": 0.10, "active": 0.12, "recover": 0.18},
+	"special": {"neutral": "ARC PISTOL", "up": "THRUST HOP", "down": "CLING CHARGE", "left": "ARC BLADE ←", "right": "ARC BLADE →",
+		"windup": 0.28, "active": 0.16, "recover": 0.34},
+	"normalAir": {"neutral": "BURST CARBINE", "up": "STOCK LIFT", "down": "TUMBLE FRAG", "left": "STOCK SMASH ←", "right": "STOCK SMASH →",
+		"windup": 0.08, "active": 0.14, "recover": 0.16},
+	"specialAir": {"neutral": "ARC PISTOL", "up": "THRUST HOP", "down": "ORBITAL DROP", "left": "THRUST DODGE ←", "right": "THRUST DODGE →",
+		"windup": 0.18, "active": 0.20, "recover": 0.30},
+	# a side effect (not on the compass): the ORBITAL DROP shockwave
+	"fx": {"slam": "ORBITAL DROP", "neutral": "", "up": "", "down": "", "left": "", "right": "",
+		"windup": 0.0, "active": 0.0, "recover": 0.0},
+}
+
+# BURST CARBINE: three small fast rounds, 0.08 s apart, along your aim (~12 m). No hitscan: each round flies.
+const BURST_CARBINE := {"dmg": 3, "base": 3.5, "growth": 0.05, "kv": {"f": 1.0, "u": 0.2}, "t": [0.08, 0.05, 0.26],
+	"proj": {"shape": "shot", "speed": 34.0, "life": 0.36, "radius": 0.22, "lead": 0.5, "kb_travel": true,
+		"burst": 3, "gap": 0.08, "color": "#ffd9a0"}}
+# ARC PISTOL: a slow bolt whose power grows with how long you held the aim (full at Kit.CHARGE_FULL s).
+const ARC_PISTOL := {"dmg": 4, "dmg_max": 12, "base": 4.5, "base_max": 8.5, "growth": 0.06, "growth_max": 0.19,
+	"kv": {"f": 1.0, "u": 0.35}, "t": [0.16, 0.05, 0.28], "charge": true,
+	"proj": {"shape": "shot", "hand": "wand", "speed": 16.0, "life": 0.9, "radius": 0.3, "radius_max": 0.6, "lead": 0.6,
+		"kb_travel": true, "color": "#7fd4ff"}}
+# THRUST HOP: a boost jump (up and a little forward). Once per trip into the air (a ground hop counts).
+const THRUST_HOP := {"dmg": 0, "base": 0.0, "growth": 0.0, "t": [0.10, 0.06, 0.24], "nohit": true,
+	"hop": {"up": 18.5, "fwd": 6.0}}
+# ARC BLADE: a forward lunge (15 m/s for 0.22 s, ~3.3 m) with an energy blade; knocks them toward the drag side.
+const ARC_BLADE_L := {"dmg": 12, "base": 8.5, "growth": 0.17, "kv": {"r": -1.0, "u": 0.35, "f": 0.3}, "t": [0.12, 0.22, 0.26],
+	"shape": "lunge", "lunge": {"speed": 15.0, "time": 0.22}}
+const ARC_BLADE_R := {"dmg": 12, "base": 8.5, "growth": 0.17, "kv": {"r": 1.0, "u": 0.35, "f": 0.3}, "t": [0.12, 0.22, 0.26],
+	"shape": "lunge", "lunge": {"speed": 15.0, "time": 0.22}}
+# THRUST DODGE: an air dash to the drag side, slanted 40° forward, a little lift, 0.15 s of evasion.
+# Once per trip into the air.
+const THRUST_DODGE_L := {"dmg": 0, "base": 0.0, "growth": 0.0, "t": [0.06, 0.28, 0.22], "nohit": true,
+	"dash": {"speed": 18.0, "up": 3.0, "time": 0.28, "fwd_deg": 40.0, "evade": 0.15}}
+const THRUST_DODGE_R := THRUST_DODGE_L
+# TUMBLE FRAG: lobbed along your aim; bounces on the stage and goes off 1.2 s after the throw (area blast).
+const TUMBLE_FRAG := {"dmg": 11, "base": 7.5, "growth": 0.16, "kv": {"f": 1.0, "u": 0.7}, "t": [0.14, 0.05, 0.30],
+	"proj": {"shape": "frag", "speed": 15.0, "grav": 22.0, "life": 1.2, "fuse": 1.2, "radius": 0.25, "blast": 2.6,
+		"bounce": 0.4, "keep": 0.6, "max_alive": 2, "color": "#ff8a2a"}}
+# STOCK SMASH: the heavy rifle-butt swing: slow, strong, close. Sends them toward the drag side.
+const STOCK_SMASH_L := {"dmg": 10, "base": 7.5, "growth": 0.17, "kv": {"r": -1.0, "u": 0.35}, "t": [0.16, 0.08, 0.26],
+	"reach": 2.5, "cone": 60.0}
+const STOCK_SMASH_R := {"dmg": 10, "base": 7.5, "growth": 0.17, "kv": {"r": 1.0, "u": 0.35}, "t": [0.16, 0.08, 0.26],
+	"reach": 2.5, "cone": 60.0}
+
+const CAP_MOVES := {
+	"normal": {
+		"neutral": BURST_CARBINE,
+		# STOCK LIFT: a rising rifle-butt jab: hits right above / next to you. Anti-air.
+		"up": {"dmg": 8, "base": 6.5, "growth": 0.12, "kv": {"u": 1.0, "f": 0.2}, "t": [0.10, 0.08, 0.22], "shape": "above"},
+		"down": TUMBLE_FRAG,
+		"left": STOCK_SMASH_L,
+		"right": STOCK_SMASH_R,
+	},
+	"normalAir": {
+		"neutral": BURST_CARBINE,
+		"up": {"dmg": 7, "base": 6.0, "growth": 0.12, "kv": {"u": 1.0, "f": 0.15}, "t": [0.08, 0.08, 0.18], "shape": "above"},
+		"down": TUMBLE_FRAG,
+		"left": {"dmg": 8, "base": 6.5, "growth": 0.13, "kv": {"r": -1.0, "u": 0.3}, "t": [0.10, 0.08, 0.20], "reach": 2.5, "cone": 60.0},
+		"right": {"dmg": 8, "base": 6.5, "growth": 0.13, "kv": {"r": 1.0, "u": 0.3}, "t": [0.10, 0.08, 0.20], "reach": 2.5, "cone": 60.0},
+	},
+	"special": {
+		"neutral": ARC_PISTOL,
+		"up": THRUST_HOP,
+		# CLING CHARGE: thrown along your aim (17 m/s, drops). Touch the foe = it sticks to them and goes off 0.9 s
+		# later (always hits them, unless they're evading then). Touch the floor/wall = it sticks there and goes
+		# off 0.9 s later (2 m blast). Never touches anything = it goes off when its 1.2 s flight ends.
+		"down": {"dmg": 12, "base": 8.0, "growth": 0.17, "kv": {"f": 1.0, "u": 0.6}, "t": [0.16, 0.05, 0.32],
+			"proj": {"shape": "cling", "hand": "wand", "speed": 17.0, "grav": 18.0, "life": 1.2, "fuse": 0.9, "radius": 0.3,
+				"blast": 2.0, "max_alive": 1, "color": "#9fe8ff"}},
+		"left": ARC_BLADE_L,
+		"right": ARC_BLADE_R,
+	},
+	"specialAir": {
+		"neutral": ARC_PISTOL,
+		"up": THRUST_HOP,
+		# ORBITAL DROP: dive straight down. Hit someone on the way = spike them; hit the floor = a wide shockwave.
+		"down": {"dmg": 12, "base": 6.5, "growth": 0.15, "spike": true, "t": [0.12, 0.10, 0.30], "nohit": true,
+			"slam": {"speed": 28.0}},
+		"left": THRUST_DODGE_L,
+		"right": THRUST_DODGE_R,
+	},
+	"fx": {
+		# ORBITAL DROP hitting the floor: a shockwave that throws anyone close up and away
+		"slam": {"dmg": 8, "base": 7.5, "growth": 0.11, "kv": {"f": 1.0, "u": 0.7},
+			"proj": {"shape": "burst", "up": 0.3, "life": 0.14, "radius": 3.0, "kb_away": true, "color": "#ffb070"}},
+	},
+}
+
+# Left hand (the carbine: shoot, butt-strike, lob) and the right hand's ARC PISTOL.
+const CAP_REST := {"x": -0.1, "y": 0.1, "z": 0.0, "push": 0.0}
+const CAP_POSES := {
+	"neutral": [{"x": -0.02, "y": 0.05, "z": 0.0, "push": 0.05}, {"x": 0.08, "y": 0.05, "z": 0.0, "push": -0.06}],  # recoil
+	"left": [{"x": -0.1, "y": -0.9, "z": -0.4, "push": 0.0}, {"x": -0.1, "y": 1.0, "z": 0.45, "push": 0.1}],          # butt swing
+	"right": [{"x": -0.1, "y": 1.0, "z": 0.45, "push": 0.0}, {"x": -0.1, "y": -0.9, "z": -0.4, "push": 0.1}],
+	"up": [{"x": 0.5, "y": 0.1, "z": 0.0, "push": -0.05}, {"x": -1.0, "y": 0.05, "z": 0.0, "push": 0.2}],             # stock up
+	"down": [{"x": 0.45, "y": 0.1, "z": 0.0, "push": 0.0}, {"x": -0.5, "y": 0.05, "z": 0.0, "push": 0.14}],          # lob
+}
+const CAP_PISTOL_REST := WAND_REST
+const CAP_PISTOL_POSES := WAND_POSES
+# His palette: slate grey armor, white accents, an orange visor (and orange glows)
+const CAP_ARMOR := "#59626d"
+const CAP_TRIM := "#e9edf2"
+const CAP_VISOR := "#ff7a1f"

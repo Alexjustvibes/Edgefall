@@ -105,6 +105,8 @@ func think(fighter: String) -> Dictionary:
 		return think_bender(P, D, dx, dz, dist, dy)
 	if fighter == "spiderguy":
 		return think_spiderguy(P, D, dist, dx, dz, dy)
+	if fighter == "captain":
+		return think_captain(P, D, dist, dx, dz, dy)
 	# --- recovery: off the stage and in the air → head home ---
 	if not P.grounded and (off_stage(P) or P.pos.y < -0.5):
 		p.yaw = atan2(P.pos.x, P.pos.z)                       # face the stage
@@ -338,6 +340,94 @@ func think_spiderguy(P: Body, D: Body, dist: float, dx: float, dz: float, dy: fl
 	return inp
 
 
+## The MASTER CAPTAIN GUY auto-player: hold 2-4 m, STOCK SMASH toward the edge up close, BURST CARBINE, frags,
+## cling charges and charged ARC PISTOL bolts at range, STOCK LIFT anti-air, ORBITAL DROP from above, ARC BLADE
+## at KO %. Recovery: Kit.captain_recovery (THRUST DODGE, double jump, THRUST HOP), the same plan the bot uses.
+func think_captain(P: Body, D: Body, dist: float, dx: float, dz: float, dy: float) -> Dictionary:
+	var inp := {}
+	if not P.grounded and (off_stage(P) or P.pos.y < -0.5):
+		var ready: bool = p.swing.phase == "idle" and P.hitstun == 0.0 and not p.aim.active
+		var pending: String = p.aim.dir if p.aim.active else (p.swing.dir if p.swing.phase != "idle" else "")
+		var plan := Kit.captain_recovery(P, ready, pending)
+		p.yaw = plan.yaw
+		var home := Vector3(-P.pos.x, 0, -P.pos.z).normalized()
+		inp.move = Vector2(home.dot(Combat.right_of(p.yaw)), home.dot(Combat.fwd_of(p.yaw)))
+		if plan.act == "jump":
+			inp.jump = true
+		elif plan.act == "dodge":
+			attack("special", "right")                            # THRUST DODGE home
+		elif plan.act == "hop":
+			attack("special", "up")                               # THRUST HOP
+		return inp
+	if p.swing.phase == "idle" and not p.aim.active:
+		p.yaw = atan2(-dx, -dz)
+		p.pitch = clampf(atan2(dy + 0.4, maxf(dist, 0.1)), -0.8, 0.8)
+	var edge_close := absf(P.pos.x) > STAGE.x - 1.5 or absf(P.pos.z) > STAGE.y - 1.5
+	inp.w = dist > 4.0 and not edge_close
+	inp.s = dist < 1.6 and not edge_close
+	if edge_close:
+		var home := Vector3(-P.pos.x, 0, -P.pos.z).normalized()
+		var right := Combat.right_of(p.yaw)
+		inp.d = right.dot(home) > 0.2
+		inp.a = right.dot(home) < -0.2
+		inp.w = Combat.fwd_of(p.yaw).dot(home) > 0.2 or inp.w
+	if D.grounded and dy > 2.5 and dist < 5.0 and P.hitstun == 0.0:   # it's up on a platform: jump up after it
+		inp.w = dist > 1.0
+		if P.grounded or (P.vel.y < 1.0 and P.air_jumps < Tune.MAX_AIR_JUMPS):
+			inp.jump = true
+		return inp
+	if cd > 0.0 or p.swing.phase != "idle" or P.hitstun > 0.0 or p.aim.active:
+		return inp
+	var side := "left" if edge_dir() == "left" else "right"
+	var hand := Tune.EYE - 0.25
+	var lunge_end := P.pos + Combat.fwd_of(p.yaw) * 3.6
+	var lunge_ok := absf(lunge_end.x) < STAGE.x - 1.0 and absf(lunge_end.z) < STAGE.y - 1.0
+	if not P.grounded:
+		if dist < 2.3 and absf(dy) < 2.0:
+			attack("normal", side)                                # STOCK SMASH (air)
+		elif dy > 1.0 and dist < 1.8:
+			attack("normal", "up")                                # STOCK LIFT (air)
+		elif dy < -1.5 and dist < 1.6 and not off_stage(P):
+			attack("special", "down")                             # ORBITAL DROP
+		else:
+			attack("normal", "neutral")                           # BURST CARBINE
+		cd = 0.3
+	elif not D.grounded and dy > 1.6 and dy < 4.0 and dist < 3.0:
+		if dy < 2.6 and dist < 1.8:
+			attack("normal", "up")                                # STOCK LIFT: anti-air
+			cd = 0.3
+		else:
+			inp.jump = true
+	elif dist < 2.4 and absf(dy) < 1.5:
+		if D.damage > 90.0 and randf() < 0.4 and lunge_ok:
+			attack("special", side)                               # ARC BLADE through it
+		else:
+			attack("normal", side)                                # STOCK SMASH toward the edge
+		cd = 0.3
+	elif dy > 1.5 and dist < 1.8:
+		attack("normal", "up")
+		cd = 0.35
+	elif dist < 4.5 and absf(dy) < 1.2 and randf() < 0.35 and lunge_ok:
+		attack("special", side)                                   # ARC BLADE: lunge in
+		cd = 0.4
+	elif randf() < 0.35:
+		attack("normal", "neutral")                               # BURST CARBINE
+		cd = 0.3
+	elif randf() < 0.35 and D.grounded and dist < 10.0:
+		p.pitch = Kit.lob_pitch(maxf(1.0, dist - 1.0), dy + 0.2 - hand, 15.0, 22.0)
+		attack("normal", "down")                                  # TUMBLE FRAG
+		cd = 0.5
+	elif randf() < 0.3 and dist < 10.0:
+		p.pitch = Kit.lob_pitch(dist, dy + 0.9 - hand, 17.0, 18.0)
+		attack("special", "down")                                 # CLING CHARGE
+		cd = 0.6
+	else:
+		attack("special", "neutral")                              # ARC PISTOL, held for a charge
+		pending_release = 3 + int(randf() * 90.0)
+		cd = 0.4
+	return inp
+
+
 func play(fighter: String, seed_val: int) -> Dictionary:
 	seed(seed_val)
 	setup(fighter, seed_val)
@@ -475,4 +565,10 @@ func _init() -> void:
 	duel_summary("spiderguy", "hammer", seeds)
 	duel_summary("spiderguy", "wizard", seeds)
 	duel_summary("spiderguy", "bender", seeds)
+	print("MASTER CAPTAIN GUY")
+	summary("captain", seeds)
+	duel_summary("captain", "hammer", seeds)
+	duel_summary("captain", "wizard", seeds)
+	duel_summary("captain", "bender", seeds)
+	duel_summary("captain", "spiderguy", seeds)
 	quit()

@@ -52,6 +52,15 @@ const HUNCH_COOLDOWN := 4.0   # ... the sidestep: at most once every 4 s
 const HUNCH_EVADE := 0.3      # ... s of evasion (hits pass through you)
 const HUNCH_STEP := 9.0       # ... sidestep speed (m/s), toward the middle of the stage
 
+# ---- MASTER CAPTAIN GUY (see his section of fighters.gd) ----
+const HEAVY_KB := 0.95        # armor: he always takes ×0.95 knockback
+const BARRIER_MAX := 30.0     # BARRIER: points when full
+const BARRIER_SOAK := 0.5     # ... while it has charge it soaks this share of each hit's damage % (up to what's left)
+const BARRIER_KB := 0.8       # ... and the hit's knockback is ×0.8 (on top of the armor)
+const BARRIER_DELAY := 3.0    # ... it starts recharging this long after the last hit taken
+const BARRIER_RATE := 16.0    # ... at this many points/s (empty → full in ~1.9 s)
+const CHARGE_FULL := 0.9      # ARC PISTOL: s of aim-hold for a full charge
+
 ## Damage dealt by the last element hit (base + any SEAR/sling bonus). Projectiles report it.
 static var last_dealt := 0.0
 
@@ -533,6 +542,13 @@ static func hunch_threat(b: Body, rival: Node, proj: Node) -> Vector3:
 		for s in proj.live:
 			if s.target != b or s.get("spent", false) or s.t < s.delay:
 				continue
+			if s.shape == "frag" or s.shape == "cling":         # a CAPTAIN's grenade: about to go off with you in it
+				var left := fuse_left(s)
+				var at: Vector3 = s.pos
+				if left <= HUNCH_PROJ and (s.get("stuck", "") == "foe" or chest.distance_to(at) <= s.spec.blast + 1.4):
+					var away := Vector3(b.pos.x - at.x, 0, b.pos.z - at.z)
+					return away.normalized() if away.length() > 0.05 else Vector3(1, 0, 0)
+				continue
 			var v: Vector3 = s.vel
 			if v.length_squared() < 0.25:
 				continue
@@ -545,3 +561,167 @@ static func hunch_threat(b: Body, rival: Node, proj: Node) -> Vector3:
 			var hv := Vector3(v.x, 0, v.z)
 			return hv.normalized() if hv.length() > 0.1 else Vector3(1, 0, 0)
 	return Vector3.ZERO
+
+
+# ==================== MASTER CAPTAIN GUY ====================
+
+## Make `b` a CAPTAIN (armored, full BARRIER). Called once (set_fighter, or lazily on his first tick).
+static func cap_init(b: Body) -> void:
+	if not b.armored:
+		b.armored = true
+		b.barrier = BARRIER_MAX
+		b.barrier_wait = 0.0
+
+
+## A hit on an armored CAPTAIN. Exact rule:
+##   the hit lands with everyone's normal rules (Combat.hit_core), then
+##   - if the BARRIER had charge when the hit landed: it soaks BARRIER_SOAK of the damage % the hit added
+##     (never more than it has left; the soaked part is taken off your % again), and knockback (and the
+##     hitstun that follows from it) is ×BARRIER_KB;
+##   - always: knockback ×HEAVY_KB (armor);
+##   - the BARRIER stops recharging for BARRIER_DELAY s; an empty BARRIER just stays empty (no stun).
+## Knockback is computed from the hit's full damage (before the soak). Any THRUST/lunge in progress is cut off.
+static func armored_hit(target: Body, kind: String, dir: String, yaw: float, fighter: String, bonus: float) -> float:
+	var before := target.damage
+	var shielded := target.barrier > 0.0
+	var speed := Combat.hit_core(target, kind, dir, yaw, fighter, bonus)
+	var dealt := target.damage - before
+	var soak := 0.0
+	if shielded and dealt > 0.0:
+		soak = minf(target.barrier, dealt * BARRIER_SOAK)
+		target.barrier -= soak
+		target.damage -= soak
+	if dealt > 0.0:
+		last_dealt = dealt - soak
+	var k := HEAVY_KB * (BARRIER_KB if shielded else 1.0)
+	target.vel *= k
+	target.hitstun *= k
+	target.barrier_wait = BARRIER_DELAY
+	target.thrust_t = 0.0
+	target.blast_t = 0.0
+	return speed * k
+
+
+## BARRIER recharge, every tick for a CAPTAIN.
+static func barrier_tick(b: Body, dt: float) -> void:
+	if b.barrier_wait > 0.0:
+		b.barrier_wait = maxf(0.0, b.barrier_wait - dt)
+	elif b.barrier < BARRIER_MAX:
+		b.barrier = minf(BARRIER_MAX, b.barrier + BARRIER_RATE * dt)
+
+
+## ARC PISTOL numbers at charge c (0-1): linear from the base numbers to the *_max ones. Damage rounds to whole %.
+static func charged(m: Dictionary, c: float) -> Dictionary:
+	c = clampf(c, 0.0, 1.0)
+	return {"dmg": roundf(lerpf(float(m.dmg), float(m.dmg_max), c)), "base": lerpf(m.base, m.base_max, c),
+		"growth": lerpf(m.growth, m.growth_max, c)}
+
+
+## A charged ARC PISTOL bolt lands (charge c). A plain hit with the charged numbers.
+static func charged_hit(target: Body, m: Dictionary, kind: String, dir: String, yaw: float, fighter: String, c: float) -> float:
+	var n := charged(m, c)
+	target.damage = minf(999.0, target.damage + n.dmg)
+	last_dealt = n.dmg
+	var speed: float = n.base + n.growth * target.damage
+	if target.iced_t > 0.0 or target.brace_t > 0.0 or target.light:
+		speed *= kb_scale(target)
+	target.root_t = 0.0
+	target.slam = false
+	target.vel = Combat.knock_dir(kind, dir, target, yaw, fighter) * speed
+	if target.vel.y > 0.0:
+		target.grounded = false
+	target.hitstun = speed * 0.03
+	target.used_up = false
+	target.used_side = false
+	target.held_t = 0.0
+	return speed
+
+
+## Once, when a CAPTAIN move goes active: THRUST HOP, THRUST DODGE, ARC BLADE, ORBITAL DROP.
+static func cap_active_fx(b: Body, m: Dictionary, yaw: float, dir: String) -> void:
+	var f := Combat.fwd_of(yaw)
+	if m.has("hop") and not b.used_up:                 # THRUST HOP: once per trip into the air
+		b.used_up = true
+		b.vel = Vector3(f.x * m.hop.fwd, m.hop.up, f.z * m.hop.fwd)
+		b.grounded = false
+		b.root_t = 0.0
+		b.thrust_t = 0.0
+	if m.has("dash") and not b.used_side:              # THRUST DODGE: once per trip into the air
+		b.used_side = true
+		var sgn := 1.0 if dir == "right" else -1.0
+		var ang := deg_to_rad(m.dash.fwd_deg)
+		var r: Vector3 = (Combat.right_of(yaw) * sgn * cos(ang) + f * sin(ang)) * m.dash.speed
+		b.thrust_v = Vector3(r.x, m.dash.up, r.z)
+		b.thrust_t = m.dash.time
+		b.vel = b.thrust_v
+		b.invuln = maxf(b.invuln, m.dash.evade)        # a short evasion: hits pass through
+		b.root_t = 0.0
+	if m.has("lunge"):                                 # ARC BLADE: drive forward with the blade out
+		b.thrust_v = f * m.lunge.speed
+		b.thrust_t = m.lunge.time
+		b.vel.x = b.thrust_v.x
+		b.vel.z = b.thrust_v.z
+		b.root_t = 0.0
+	if m.has("slam"):                                  # ORBITAL DROP: dive (Kit.slam_step does the rest)
+		b.vel = Vector3(b.vel.x * 0.3, -m.slam.speed, b.vel.z * 0.3)
+		b.blast_t = 0.0
+		b.thrust_t = 0.0
+		b.slam = true
+
+
+## A CAPTAIN's movement each tick, after walking/air control and before gravity: the thrust of THRUST DODGE /
+## ARC BLADE holds your velocity. Returns true if it owns your flight this tick (no gravity).
+static func cap_move(b: Body, dt: float) -> bool:
+	if b.thrust_t <= 0.0:
+		return false
+	if b.hitstun > 0.0 or b.held_t > 0.0:
+		b.thrust_t = 0.0
+		return false
+	b.thrust_t = maxf(0.0, b.thrust_t - dt)
+	b.vel.x = b.thrust_v.x
+	b.vel.z = b.thrust_v.z
+	if b.grounded:
+		return false                                   # a ground lunge stays on the ground
+	b.vel.y = b.thrust_v.y
+	return true
+
+
+## Seconds until a CAPTAIN grenade (frag / cling projectile dict) goes off (INF once it has).
+static func fuse_left(s: Dictionary) -> float:
+	if s.has("boom_t"):
+		return INF
+	if s.shape == "frag":
+		return s.spec.fuse - s.t
+	if s.get("stuck", "") != "":
+		return s.stick_t + s.spec.fuse - s.t
+	return s.spec.life - s.t
+
+
+## MASTER CAPTAIN GUY's recovery plan, for auto-players (the bot and the balance sim). Returns {yaw, act} with
+## act = "" | "dodge" | "jump" | "hop". `ready` = free to start a move; `pending` = the drag direction of a move
+## already under way (a THRUST DODGE keeps its yaw while it winds up).
+##   1. THRUST DODGE first if you're more than CAP_DODGE_OUT m out (yawed so its forward slant points home)
+##   2. double jump when falling below lip height
+##   3. THRUST HOP when falling below lip height with the jump spent
+const CAP_DODGE_OUT := 2.0
+static func captain_recovery(b: Body, ready: bool, pending: String) -> Dictionary:
+	var lip := Vector3(clampf(b.pos.x, -STAGE_HALF.x, STAGE_HALF.x), 0.0, clampf(b.pos.z, -STAGE_HALF.y, STAGE_HALF.y))
+	var to := Vector3(lip.x - b.pos.x, 0, lip.z - b.pos.z)
+	var face := atan2(-to.x, -to.z) if to.length() > 0.05 else atan2(b.pos.x, b.pos.z)
+	var dodge_yaw := face + PI / 2.0 - deg_to_rad(Fighters.THRUST_DODGE_R.dash.fwd_deg)   # a right dodge heads home
+	var out := {"yaw": face, "act": ""}
+	if pending == "right":
+		out.yaw = dodge_yaw
+		return out
+	if not ready:
+		return out
+	var beyond := maxf(absf(b.pos.x) - STAGE_HALF.x, absf(b.pos.z) - STAGE_HALF.y)
+	var falling := b.vel.y < 0.0
+	if not b.used_side and beyond > CAP_DODGE_OUT:
+		out.act = "dodge"
+		out.yaw = dodge_yaw
+	elif falling and b.pos.y < 1.0 and b.air_jumps < Tune.MAX_AIR_JUMPS:
+		out.act = "jump"
+	elif falling and b.pos.y < 1.0 and not b.used_up:
+		out.act = "hop"
+	return out

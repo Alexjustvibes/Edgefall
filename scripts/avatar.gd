@@ -53,10 +53,29 @@ func _rebuild() -> void:
 	var wizard := _fighter == "wizard"
 	var bender := _fighter == "bender"
 	var spider := _fighter == "spiderguy"
+	var captain := _fighter == "captain"
 	_body_mat = _mat("#5a3f9e" if wizard else ("#2c5f66" if bender else (Fighters.SPG_SUIT if spider else "#d9534f")), 0.8)
+	if captain:
+		_body_mat = _mat(Fighters.CAP_ARMOR, 0.55, 0.35)
 	_body_mat.emission_enabled = true
 	_body_mat.emission = Color.BLACK
-	if spider:                                       # a slim charcoal suit, a teal belt and shoulder stripes
+	if captain:                                      # bulky slate armor: chest plate, white trim, shoulder pads
+		_mesh(self, _cyl(0.42, 0.4, 1.8), _body_mat, Vector3(0, 0.9, 0))
+		var trim := _mat(Fighters.CAP_TRIM, 0.5)
+		var chest := BoxMesh.new()
+		chest.size = Vector3(0.62, 0.5, 0.2)
+		_mesh(self, chest, _body_mat, Vector3(0, 1.4, -0.36))
+		var stripe := BoxMesh.new()
+		stripe.size = Vector3(0.64, 0.06, 0.22)
+		_mesh(self, stripe, trim, Vector3(0, 1.2, -0.36))
+		for sx in [-1.0, 1.0]:
+			var pad := BoxMesh.new()
+			pad.size = Vector3(0.26, 0.16, 0.42)
+			_mesh(self, pad, _body_mat, Vector3(sx * 0.46, 1.68, 0))
+			var edge := BoxMesh.new()
+			edge.size = Vector3(0.27, 0.04, 0.43)
+			_mesh(self, edge, trim, Vector3(sx * 0.46, 1.6, 0))
+	elif spider:                                       # a slim charcoal suit, a teal belt and shoulder stripes
 		_mesh(self, _cyl(0.3, 0.32, 1.8), _body_mat, Vector3(0, 0.9, 0))
 		var teal := _mat(Fighters.SPG_TEAL, 0.5)
 		_mesh(self, _cyl(0.315, 0.315, 0.1), teal, Vector3(0, 0.95, 0))
@@ -85,7 +104,15 @@ func _rebuild() -> void:
 	var head := SphereMesh.new()
 	head.radius = 0.3
 	head.height = 0.6
-	_mesh(self, head, _mat(Fighters.SPG_SUIT if spider else "#e8d6c8", 0.8), Vector3(0, 2.05, 0))   # spider: a hood
+	var head_c := Fighters.SPG_SUIT if spider else (Fighters.CAP_ARMOR if captain else "#e8d6c8")
+	_mesh(self, head, _mat(head_c, 0.8), Vector3(0, 2.05, 0))   # spider: a hood; captain: a helmet
+	if captain:                                      # a wide orange visor across the helmet
+		var vis := BoxMesh.new()
+		vis.size = Vector3(0.44, 0.14, 0.1)
+		var vmat := _mat(Fighters.CAP_VISOR, 0.15, 0.3)
+		vmat.emission_enabled = true
+		vmat.emission = Color(Fighters.CAP_VISOR) * 0.6
+		_mesh(self, vis, vmat, Vector3(0, 2.08, -0.26))
 	if spider:                                       # wide teal goggles
 		for sx in [-1.0, 1.0]:
 			var lens := BoxMesh.new()
@@ -96,17 +123,27 @@ func _rebuild() -> void:
 			_mesh(self, lens, lm, Vector3(sx * 0.11, 2.1, -0.27))
 	if wizard:                                       # a pointed hat
 		_mesh(self, _cyl(0.0, 0.36, 0.7), _mat("#3d2f73", 0.9), Vector3(0, 2.55, 0))
-	var visor := BoxMesh.new()                       # shows which way they face (−z)
-	visor.size = Vector3(0.42, 0.1, 0.12)
-	var vm := _mat("#111111", 0.5)
-	_mesh(self, visor, vm, Vector3(0, 2.08, -0.25))
+	if not captain:                                  # his visor already shows which way he faces
+		var visor := BoxMesh.new()                   # shows which way they face (−z)
+		visor.size = Vector3(0.42, 0.1, 0.12)
+		var vm := _mat("#111111", 0.5)
+		_mesh(self, visor, vm, Vector3(0, 2.08, -0.25))
 	_pivot = Node3D.new()
 	_pivot.position = Vector3(0.5, 1.3, -0.1)
 	add_child(_pivot)
 	_glow = _mat("#a8dcff" if wizard else "#9aa3b0", 0.4, 0.0 if wizard else 0.5)
 	_glow.emission_enabled = true
 	_glow.emission = Color.BLACK
-	if spider:                                       # a gloved fist with the silk spinner's nozzle
+	if captain:                                      # the carbine, its muzzle glowing orange
+		_glow = _mat(Fighters.CAP_VISOR, 0.4, 0.0)
+		_glow.emission_enabled = true
+		_glow.emission = Color.BLACK
+		var recv := BoxMesh.new()
+		recv.size = Vector3(0.12, 0.16, 0.6)
+		_mesh(_pivot, recv, _mat("#2b2f35", 0.6, 0.4), Vector3(0, 0, -0.35))
+		_mesh(_pivot, _cyl(0.03, 0.03, 0.25), _mat("#2b2f35", 0.6, 0.4), Vector3(0, 0.03, -0.75), Vector3(PI / 2, 0, 0))
+		_mesh(_pivot, _cyl(0.035, 0.035, 0.04), _glow, Vector3(0, 0.03, -0.89), Vector3(PI / 2, 0, 0))
+	elif spider:                                     # a gloved fist with the silk spinner's nozzle
 		_glow = _mat(Fighters.SPG_TEAL, 0.4, 0.0)
 		_glow.emission_enabled = true
 		_glow.emission = Color.BLACK
@@ -179,4 +216,8 @@ func _process(dt: float) -> void:
 	var hot := Color("#5ab8ff") if _fighter == "wizard" and Combat.is_special(sw.kind) else Color("#ff5a00")
 	if _fighter == "spiderguy":
 		hot = Color(Fighters.SPG_TEAL)
+	elif _fighter == "captain":
+		hot = Color("#7fd4ff") if Combat.is_special(sw.kind) else Color(Fighters.CAP_VISOR)
+	if _fighter == "captain":                        # the BARRIER's points next to his % while it has charge
+		_label.text = "%d%%%s" % [roundi(b.damage), ("  ◈%d" % roundi(b.barrier)) if b.barrier > 0.0 else ""]
 	_glow.emission = hot if glow else Color.BLACK

@@ -49,6 +49,8 @@ static func attacks(fighter: String) -> Dictionary:
 		return Fighters.BEN_ATTACKS
 	if fighter == "spiderguy":
 		return Fighters.SPG_ATTACKS
+	if fighter == "captain":
+		return Fighters.CAP_ATTACKS
 	return Fighters.WIZ_ATTACKS if fighter == "wizard" else ATTACKS
 
 
@@ -57,6 +59,8 @@ static func move(fighter: String, kind: String, dir: String) -> Dictionary:
 		return Fighters.BEN_MOVES[kind][dir]
 	if fighter == "spiderguy":
 		return Fighters.SPG_MOVES[kind][dir]
+	if fighter == "captain":
+		return Fighters.CAP_MOVES[kind][dir]
 	return (Fighters.WIZ_MOVES if fighter == "wizard" else MOVES)[kind][dir]
 
 
@@ -156,9 +160,18 @@ static func knock_dir(kind: String, dir: String, target: Body, yaw: float, fight
 
 
 ## Land a hit: add damage, launch, stun. Returns the launch speed.
-## `bonus` = extra % (only the Bender's slung stones use it).
+## `bonus` = extra % (the Bender's slung stones), or the charge 0-1 of a MASTER CAPTAIN GUY's ARC PISTOL bolt.
 static func apply_hit(target: Body, kind: String, dir: String, yaw: float, fighter := "hammer", bonus := 0.0) -> float:
+	if target.armored:                                 # MASTER CAPTAIN GUY is the one hit: armor + BARRIER (Kit)
+		return Kit.armored_hit(target, kind, dir, yaw, fighter, bonus)
+	return hit_core(target, kind, dir, yaw, fighter, bonus)
+
+
+## The hit itself (everyone's rules). apply_hit wraps it for an armored target.
+static func hit_core(target: Body, kind: String, dir: String, yaw: float, fighter := "hammer", bonus := 0.0) -> float:
 	var m: Dictionary = move(fighter, kind, dir)
+	if m.has("charge"):                                # MASTER CAPTAIN GUY's ARC PISTOL: scales with its charge
+		return Kit.charged_hit(target, m, kind, dir, yaw, fighter, bonus)
 	if m.has("elem"):                                  # the Bender's moves follow their element's rules (Kit)
 		return Kit.elem_hit(target, m, kind, dir, yaw, fighter, bonus)
 	if m.has("silk"):                                  # SPIDER-GUY's moves: webs, roots (Kit)
@@ -193,6 +206,7 @@ static func in_reach(att: Body, yaw: float, pitch: float, tgt: Body, kind: Strin
 	if shape == "above": return hd < 1.9 and dy > -0.4 and dy < 2.9      # flips and updrafts hit what's above you
 	if shape == "spin": return hd < 2.3 and absf(dy) < 2.2               # spins hit all the way around
 	if shape == "body": return hd < 1.5 and absf(dy) < 1.9               # dashes hit whoever you pass through
+	if shape == "lunge": return hd < 1.9 and absf(dy) < 1.9              # ARC BLADE: the blade reaches a little wider
 	var eye := att.pos + Vector3(0, Tune.EYE, 0)
 	var to := tgt.pos + Vector3(0, 1.3, 0) - eye
 	if to.length() > m.get("reach", 2.8):
