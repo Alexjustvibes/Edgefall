@@ -52,10 +52,19 @@ func _rebuild() -> void:
 	_fighter = player.fighter
 	var wizard := _fighter == "wizard"
 	var bender := _fighter == "bender"
-	_body_mat = _mat("#5a3f9e" if wizard else ("#2c5f66" if bender else "#d9534f"), 0.8)
+	var spider := _fighter == "spiderguy"
+	_body_mat = _mat("#5a3f9e" if wizard else ("#2c5f66" if bender else (Fighters.SPG_SUIT if spider else "#d9534f")), 0.8)
 	_body_mat.emission_enabled = true
 	_body_mat.emission = Color.BLACK
-	if bender:                                       # a slate-teal robe, a pale sash, four element orbs circling the head
+	if spider:                                       # a slim charcoal suit, a teal belt and shoulder stripes
+		_mesh(self, _cyl(0.3, 0.32, 1.8), _body_mat, Vector3(0, 0.9, 0))
+		var teal := _mat(Fighters.SPG_TEAL, 0.5)
+		_mesh(self, _cyl(0.315, 0.315, 0.1), teal, Vector3(0, 0.95, 0))
+		for sx in [-1.0, 1.0]:
+			var stripe := BoxMesh.new()
+			stripe.size = Vector3(0.08, 0.5, 0.62)
+			_mesh(self, stripe, teal, Vector3(sx * 0.26, 1.5, 0))
+	elif bender:                                       # a slate-teal robe, a pale sash, four element orbs circling the head
 		_mesh(self, _cyl(0.34, 0.45, 1.8), _body_mat, Vector3(0, 0.9, 0))
 		_mesh(self, _cyl(0.36, 0.37, 0.14), _mat("#d9cfb8", 0.95), Vector3(0, 1.05, 0))
 		var k := 0
@@ -76,7 +85,15 @@ func _rebuild() -> void:
 	var head := SphereMesh.new()
 	head.radius = 0.3
 	head.height = 0.6
-	_mesh(self, head, _mat("#e8d6c8", 0.8), Vector3(0, 2.05, 0))
+	_mesh(self, head, _mat(Fighters.SPG_SUIT if spider else "#e8d6c8", 0.8), Vector3(0, 2.05, 0))   # spider: a hood
+	if spider:                                       # wide teal goggles
+		for sx in [-1.0, 1.0]:
+			var lens := BoxMesh.new()
+			lens.size = Vector3(0.16, 0.1, 0.06)
+			var lm := _mat(Fighters.SPG_TEAL, 0.2)
+			lm.emission_enabled = true
+			lm.emission = Color(Fighters.SPG_TEAL) * 0.5
+			_mesh(self, lens, lm, Vector3(sx * 0.11, 2.1, -0.27))
 	if wizard:                                       # a pointed hat
 		_mesh(self, _cyl(0.0, 0.36, 0.7), _mat("#3d2f73", 0.9), Vector3(0, 2.55, 0))
 	var visor := BoxMesh.new()                       # shows which way they face (−z)
@@ -89,7 +106,15 @@ func _rebuild() -> void:
 	_glow = _mat("#a8dcff" if wizard else "#9aa3b0", 0.4, 0.0 if wizard else 0.5)
 	_glow.emission_enabled = true
 	_glow.emission = Color.BLACK
-	if bender:                                       # an open hand with a glowing orb over it
+	if spider:                                       # a gloved fist with the silk spinner's nozzle
+		_glow = _mat(Fighters.SPG_TEAL, 0.4, 0.0)
+		_glow.emission_enabled = true
+		_glow.emission = Color.BLACK
+		var fist := BoxMesh.new()
+		fist.size = Vector3(0.14, 0.14, 0.16)
+		_mesh(_pivot, fist, _mat(Fighters.SPG_TEAL, 0.5), Vector3(0, 0, -0.35))
+		_mesh(_pivot, _cyl(0.03, 0.05, 0.12), _glow, Vector3(0, 0.08, -0.4), Vector3(PI / 2, 0, 0))
+	elif bender:                                     # an open hand with a glowing orb over it
 		var focus := SphereMesh.new()
 		focus.radius = 0.11
 		focus.height = 0.22
@@ -152,4 +177,6 @@ func _process(dt: float) -> void:
 	_pivot.position.z = -0.1 - p.push
 	var glow: bool = sw.phase == "windup" or sw.phase == "active"
 	var hot := Color("#5ab8ff") if _fighter == "wizard" and Combat.is_special(sw.kind) else Color("#ff5a00")
+	if _fighter == "spiderguy":
+		hot = Color(Fighters.SPG_TEAL)
 	_glow.emission = hot if glow else Color.BLACK

@@ -1,6 +1,7 @@
 class_name Kit
 ## Mechanics for the kits that aren't the hammer: the Bender's element rules, his movement specials,
-## and the bits of the Wizard's kit the BOT needs when it plays him (the player runs those in player.gd).
+## the bits of the Wizard's kit the BOT needs when it plays him (the player runs those in player.gd),
+## and SPIDER-GUY's rules (WEBBED, YANK, TETHER ZIP, LOOP SWING, wall CLING, HUNCH; bottom of the file).
 ## The hammer never calls anything here except the status timers, which do nothing on an untouched Body.
 
 # ---- element rules (see the Bender section of fighters.gd) ----
@@ -23,6 +24,34 @@ const SLING_LIFE := 0.8
 const SLING_BONUS := 3.0
 const ROOT_KB := 2.0          # the "launch speed" a root reports (for hit-stop/shake/sound)
 
+# ---- SPIDER-GUY (see his section of fighters.gd) ----
+const WEB_SLOW := 0.6         # WEBBED: walk/sprint/air speed and acceleration ×0.6
+const LIGHT_KB := 1.04      # he's light: ×1.08 knockback taken
+const YANK_MAX := 22.0        # REEL-IN: fastest horizontal pull (m/s)
+const YANK_STUN := 0.25       # ... hitstun from the tug (the hop itself lasts ~0.4 s)
+const ZIP_SPEED := 26.0       # TETHER ZIP: reel speed
+const ZIP_REACH := 16.0       # ... how far the line reaches for an anchor
+const ZIP_CONE := 40.0        # ... anchors within this many degrees of your aim count
+const ZIP_MAX_T := 0.7        # ... longest reel
+const ZIP_FREE := 9.0         # ... no anchor in reach: a free zip this far along your aim
+const ZIP_LIP_UP := 0.9       # ... a ledge zip ends this far above the lip ...
+const ZIP_LIP_IN := 0.7       # ... and this far in from the edge
+const SWING_SPEED := 16.0     # LOOP SWING
+const SWING_FWD := 0.55       # ... forward share of its direction (with 0.85 sideways: slanted ~33° forward)
+const SWING_FROM_AIR := -35.0 # ... the arc's angle (degrees above level) goes from this ...
+const SWING_FROM_GROUND := 10.0
+const SWING_TO := 40.0        # ... to this
+const CLING_TIME := 0.8       # wall cling: longest hold
+const CLING_MAX := 2          # ... clings per trip into the air
+const WALL_JUMP_UP := 13.0    # jump off the wall: up ...
+const WALL_JUMP_OUT := 2.5    # ... and a little away from it
+const HUNCH_LEAD := 0.10      # HUNCH: a melee hit this close (s) to going active, already in reach
+const HUNCH_PROJ := 0.15      # ... or a spell this close (s) to reaching you
+const HUNCH_CUE := 0.4        # ... shows the tell this long
+const HUNCH_COOLDOWN := 8.0   # ... the sidestep: at most once every 8 s
+const HUNCH_EVADE := 0.3      # ... s of evasion (hits pass through you)
+const HUNCH_STEP := 9.0       # ... sidestep speed (m/s), toward the middle of the stage
+
 ## Damage dealt by the last element hit (base + any SEAR/sling bonus). Projectiles report it.
 static var last_dealt := 0.0
 
@@ -42,15 +71,19 @@ static func tick_status(b: Body, dt: float) -> void:
 		if b.ramp_t <= 0.0:
 			b.ramp_t = 0.0
 			b.ramp = 0
+	if b.web_t > 0.0:
+		b.web_t = maxf(0.0, b.web_t - dt)
 
 
-## Knockback multiplier from the target's own state (ice patch, stoneskin). 1.0 for everyone else.
+## Knockback multiplier from the target's own state (ice patch, stoneskin, light). 1.0 for everyone else.
 static func kb_scale(t: Body) -> float:
 	var k := 1.0
 	if t.iced_t > 0.0:
 		k *= ICE_KB
 	if t.brace_t > 0.0:
 		k *= BRACE_KB
+	if t.light:
+		k *= LIGHT_KB
 	return k
 
 
@@ -98,7 +131,8 @@ static func windup_fx(b: Body, m: Dictionary) -> void:
 	if m.has("brace"):
 		b.brace_t = maxf(b.brace_t, BRACE_HOLD)        # STONESKIN while bracing
 	if (m.has("hop") and not b.used_up and not b.grounded) or (m.has("dash") and not b.used_side) \
-			or m.has("slam") or (m.has("blast") and not b.used_up):
+			or m.has("slam") or (m.has("blast") and not b.used_up) \
+			or (m.has("zip") and not b.used_up) or (m.has("swing") and not b.used_side) or m.has("dive"):
 		b.vel.y = maxf(b.vel.y, -1.5)                  # hang in the air while it charges (like UPDRAFT)
 
 
@@ -211,3 +245,303 @@ static func lob_pitch(d: float, dy: float, v: float, g: float) -> float:
 			err = absf(y - dy)
 			best = p
 	return best
+
+
+# ==================== SPIDER-GUY ====================
+
+## A SPIDER-GUY move lands (`m` has "silk"). Called from Combat.apply_hit. Returns the launch speed.
+## Same as a plain hit, plus WEBBED (a slow) and the Bender's ROOT rules for grounded foes.
+static func silk_hit(target: Body, m: Dictionary, kind: String, dir: String, yaw: float, fighter: String) -> float:
+	target.damage = minf(999.0, target.damage + float(m.dmg))
+	last_dealt = float(m.dmg)
+	var speed: float = (m.base + m.growth * target.damage) * kb_scale(target)
+	target.used_up = false
+	target.used_side = false
+	target.held_t = 0.0
+	target.slam = false
+	target.zip_t = 0.0
+	target.swing_t = 0.0
+	target.cling_t = 0.0
+	target.root_t = 0.0                                # any hit breaks a root ...
+	if m.get("web", 0.0) > 0.0:
+		target.web_t = maxf(target.web_t, m.web)       # WEBBED: slowed, never stopped
+	if m.get("root", 0.0) > 0.0 and target.grounded:   # ... except a root landing on someone standing
+		target.vel = Vector3()
+		target.root_t = m.root
+		target.hitstun = 0.0                           # roots never stop you attacking
+		return ROOT_KB
+	target.vel = Combat.knock_dir(kind, dir, target, yaw, fighter) * speed
+	if target.vel.y > 0.0:
+		target.grounded = false
+	target.hitstun = speed * 0.03
+	return speed
+
+
+## REEL-IN: pull the target toward `to` (the caster) in a short hop that lands them `y.stop` m in front.
+## They're in hitstun for the hop, so they can act again the moment they land. Returns the pull speed.
+static func yank(tgt: Body, to: Vector3, y: Dictionary) -> float:
+	var rel := Vector3(to.x - tgt.pos.x, 0, to.z - tgt.pos.z)
+	var d := rel.length()
+	var g := -Tune.GRAVITY
+	var above := maxf(0.0, tgt.pos.y - to.y)         # time of the hop, down to the caster's height
+	var air: float = (y.up + sqrt(y.up * y.up + 2.0 * g * above)) / g
+	var hs := 0.0
+	if d > 0.01:
+		hs = minf(YANK_MAX, maxf(0.0, d - y.stop) / air)
+		rel = rel / d
+	tgt.vel = rel * hs + Vector3(0, y.up, 0)
+	tgt.grounded = false
+	tgt.root_t = 0.0
+	tgt.hitstun = minf(air - 0.02, YANK_STUN)       # a tug, not a lock: they can act before they land
+	return maxf(hs, ROOT_KB)
+
+
+## Once, when a SPIDER-GUY move goes active: TETHER ZIP, LOOP SWING, DIVE KICK.
+static func silk_active_fx(b: Body, m: Dictionary, yaw: float, pitch: float, platforms: Array, dir: String) -> void:
+	if m.has("zip") and not b.used_up:                 # once per trip into the air (a ground zip counts)
+		b.used_up = true
+		var a := zip_anchor(b, yaw, pitch, platforms)
+		b.zip_to = a.to
+		b.zip_ledge = a.ledge
+		b.zip_t = ZIP_MAX_T
+		b.swing_t = 0.0
+		b.cling_t = 0.0
+		b.root_t = 0.0
+		b.grounded = false
+		b.vel = ((a.to as Vector3) - b.pos).normalized() * ZIP_SPEED
+	if m.has("swing") and not b.used_side:             # once per trip into the air (a ground swing counts)
+		b.used_side = true
+		var sgn := 1.0 if dir == "right" else -1.0
+		b.swing_h = (Combat.fwd_of(yaw) * SWING_FWD + Combat.right_of(yaw) * sgn * sqrt(1.0 - SWING_FWD * SWING_FWD)).normalized()
+		b.swing_air = not b.grounded
+		b.swing_len = m.t[1]
+		b.swing_t = m.t[1]
+		b.zip_t = 0.0
+		b.cling_t = 0.0
+		b.root_t = 0.0
+		b.grounded = false
+	if m.has("dive"):
+		b.vel = Combat.fwd_of(yaw) * m.dive.fwd + Vector3(0, -m.dive.down, 0)
+		b.zip_t = 0.0
+		b.swing_t = 0.0
+		b.cling_t = 0.0
+
+
+## Where a TETHER ZIP pulls you. Every platform offers one anchor: the point of its top nearest your eye
+## (for the solid stage that's always on its rim: the LEDGE). The anchor closest to your aim wins, if it's
+## within ZIP_CONE° of your aim and ZIP_REACH m. You're pulled to just above it and a little in from the edge,
+## so you land on top. No anchor: a free zip ZIP_FREE m along your aim.
+static func zip_anchor(b: Body, yaw: float, pitch: float, platforms: Array) -> Dictionary:
+	var eye := b.pos + Vector3(0, Tune.EYE, 0)
+	var look := Basis.from_euler(Vector3(pitch, yaw, 0)) * Vector3(0, 0, -1)
+	var best := deg_to_rad(ZIP_CONE)
+	var out := {"to": b.pos + look * ZIP_FREE, "ledge": false}
+	for pl: Phys.Plat in platforms:
+		var q := Vector3(clampf(eye.x, pl.min.x, pl.max.x), pl.max.y, clampf(eye.z, pl.min.z, pl.max.z))
+		var inside := eye.x > pl.min.x and eye.x < pl.max.x and eye.z > pl.min.z and eye.z < pl.max.z
+		if inside and not pl.soft:                     # over/under the solid stage: its nearest rim
+			var e := [eye.x - pl.min.x, pl.max.x - eye.x, eye.z - pl.min.z, pl.max.z - eye.z]
+			var k := e.find(e.min())
+			if k == 0: q.x = pl.min.x
+			elif k == 1: q.x = pl.max.x
+			elif k == 2: q.z = pl.min.z
+			else: q.z = pl.max.z
+		var rel := q - eye
+		if rel.length() > ZIP_REACH or rel.length() < 0.5:
+			continue
+		var ang := look.angle_to(rel)
+		if ang <= best:
+			best = ang
+			var inward := Vector3((pl.min.x + pl.max.x) / 2.0 - q.x, 0, (pl.min.z + pl.max.z) / 2.0 - q.z)
+			var step := inward.normalized() * minf(ZIP_LIP_IN, inward.length()) if inward.length() > 0.01 else Vector3()
+			out = {"to": q + Vector3(0, ZIP_LIP_UP, 0) + step, "ledge": true}
+	return out
+
+
+## Outward normal of a solid stage wall you're right up against (beside it, not above or far below), else ZERO.
+static func wall_normal(b: Body, platforms: Array) -> Vector3:
+	var r := Tune.RADIUS
+	for pl: Phys.Plat in platforms:
+		if pl.soft or b.pos.y > pl.max.y - 0.05 or b.pos.y < pl.min.y - 1.6:
+			continue
+		if b.pos.z > pl.min.z and b.pos.z < pl.max.z:
+			if absf(b.pos.x - (pl.max.x + r)) < 0.3: return Vector3(1, 0, 0)
+			if absf(b.pos.x - (pl.min.x - r)) < 0.3: return Vector3(-1, 0, 0)
+		if b.pos.x > pl.min.x and b.pos.x < pl.max.x:
+			if absf(b.pos.z - (pl.max.z + r)) < 0.3: return Vector3(0, 0, 1)
+			if absf(b.pos.z - (pl.min.z - r)) < 0.3: return Vector3(0, 0, -1)
+	return Vector3.ZERO
+
+
+## Jump off the wall you're clinging to (doesn't use your air jump).
+static func wall_jump(b: Body) -> void:
+	b.vel = Vector3(0, WALL_JUMP_UP, 0) + b.cling_n * WALL_JUMP_OUT
+	b.cling_t = 0.0
+	b.grounded = false
+
+
+## SPIDER-GUY's movement each tick, after walking/air control and before gravity: the zip reel, the swing arc,
+## and the wall cling. `wish` = the direction you're steering (world, normalized). Returns true if it owns
+## your flight this tick (no gravity).
+static func silk_move(b: Body, dt: float, wish: Vector3, platforms: Array) -> bool:
+	if b.grounded:
+		b.clings = 0
+		b.cling_t = 0.0
+		b.zip_t = 0.0
+		b.swing_t = 0.0
+		return false
+	if b.hitstun > 0.0 or b.held_t > 0.0:
+		b.zip_t = 0.0
+		b.swing_t = 0.0
+		b.cling_t = 0.0
+		return false
+	if b.zip_t > 0.0:                                  # TETHER ZIP: reel toward the anchor
+		b.zip_t -= dt
+		var rel := b.zip_to - b.pos
+		if rel.length() < 0.5 or b.zip_t <= 0.0:
+			b.zip_t = 0.0
+			var h := Vector3(rel.x, 0, rel.z)
+			if b.zip_ledge:                            # pop up onto the ledge
+				b.vel = (h.normalized() * 4.0 if h.length() > 0.05 else Vector3()) + Vector3(0, 2.0, 0)
+			else:                                      # a free zip keeps some momentum
+				b.vel = b.vel.normalized() * 10.0
+			return false
+		b.vel = rel.normalized() * ZIP_SPEED
+		return true
+	if b.swing_t > 0.0:                                # LOOP SWING: dip, then rise along the arc
+		b.swing_t = maxf(0.0, b.swing_t - dt)
+		var u := clampf(1.0 - b.swing_t / b.swing_len, 0.0, 1.0)
+		var th := deg_to_rad(lerpf(SWING_FROM_AIR if b.swing_air else SWING_FROM_GROUND, SWING_TO, u))
+		b.vel = b.swing_h * cos(th) * SWING_SPEED + Vector3.UP * sin(th) * SWING_SPEED
+		return true
+	if b.cling_t > 0.0:                                # clinging: hold toward the wall to stay
+		b.cling_t -= dt
+		if b.cling_t <= 0.0 or wish.dot(-b.cling_n) <= 0.3:
+			b.cling_t = 0.0
+			return false
+		b.vel = Vector3()
+		return true
+	if b.clings < CLING_MAX and b.vel.y <= 1.0 and wish.length_squared() > 0.0:
+		var n := wall_normal(b, platforms)
+		if n != Vector3.ZERO and wish.dot(-n) > 0.5:   # pressing into a wall: grab on
+			b.cling_t = CLING_TIME
+			b.cling_n = n
+			b.clings += 1
+			b.vel = Vector3()
+			return true
+	return false
+
+
+## SPIDER-GUY's recovery plan, for auto-players (the bot and the balance sim). Returns {yaw, pitch, act} with
+## act = "" | "wall_jump" | "jump" | "zip" | "swing". `ready` = free to start a move; `pending` = the drag
+## direction of a move already under way (a LOOP SWING keeps its aim while it winds up).
+##   1. clinging: hang a beat, then jump off the wall
+##   2. TETHER ZIP once the ledge is within the line's reach and you're below lip height (or far out)
+##   3. double jump when falling below lip height
+##   4. LOOP SWING to close the distance (yawed so its forward slant points home) if the ledge is out of reach
+##   5. nothing else left: a TETHER ZIP toward the ledge anyway (a free zip if it's out of reach)
+const STAGE_HALF := Vector2(14, 11)
+static func spider_recovery(b: Body, ready: bool, pending: String) -> Dictionary:
+	var lip := Vector3(clampf(b.pos.x, -STAGE_HALF.x, STAGE_HALF.x), 0.0, clampf(b.pos.z, -STAGE_HALF.y, STAGE_HALF.y))
+	var to := Vector3(lip.x - b.pos.x, 0, lip.z - b.pos.z)
+	var face := atan2(-to.x, -to.z) if to.length() > 0.05 else atan2(b.pos.x, b.pos.z)
+	var swing_yaw := face + atan2(sqrt(1.0 - SWING_FWD * SWING_FWD), SWING_FWD)   # a right swing heads home
+	var out := {"yaw": face, "pitch": 0.0, "act": ""}
+	if pending == "right":
+		out.yaw = swing_yaw
+		return out
+	if b.cling_t > 0.0:
+		if b.cling_t < CLING_TIME - 0.1:
+			out.act = "wall_jump"
+		return out
+	if not ready:
+		return out
+	var eye := b.pos + Vector3(0, Tune.EYE, 0)
+	var in_reach := (lip - eye).length() <= ZIP_REACH - 0.5
+	var beyond := maxf(absf(b.pos.x) - STAGE_HALF.x, absf(b.pos.z) - STAGE_HALF.y)
+	var falling := b.vel.y < 0.0
+	out.pitch = clampf(atan2(lip.y - eye.y, maxf(0.3, to.length())), -1.2, 1.2)
+	if not b.used_up and in_reach and (b.pos.y < 0.5 or beyond > 7.0):
+		out.act = "zip"
+	elif falling and b.pos.y < 1.0 and b.air_jumps < Tune.MAX_AIR_JUMPS:
+		out.act = "jump"
+	elif not b.used_side and beyond > 2.0 and falling and (not in_reach or b.used_up):
+		out.act = "swing"
+		out.yaw = swing_yaw
+	elif not b.used_up and falling and b.air_jumps >= Tune.MAX_AIR_JUMPS and b.used_side:
+		out.act = "zip"
+	return out
+
+
+## The length of the bot's TELL (bot.gd), so the HUNCH times a bot's swing the way the bot does.
+const BOT_TELL := 0.18
+
+
+## HUNCH, SPIDER-GUY's sense. Exact rule, checked every tick (before anyone's swing resolves):
+##   a THREAT is (a) the rival's melee move (not a spell, not a no-hit move) that is within HUNCH_LEAD s of going
+##   active, or is active and hasn't hit yet, while you're in its reach (Combat.in_reach, or within 3.2 m
+##   and in front of them), or (b) a spell flying at you whose closest approach is within HUNCH_PROJ s
+##   and passing within (its radius + 0.4 + 1.4 m) of your chest (your capsule's half-height + a 0.5 m margin).
+##   On a threat: the TELL shows for HUNCH_CUE s. If the sidestep is ready (it has a HUNCH_COOLDOWN s
+##   cooldown) and you're not launched, held or already evading: HUNCH_EVADE s of evasion (hits pass through, the
+##   same as respawn safety) and a HUNCH_STEP m/s sidestep across the threat, toward the middle of the stage.
+static func hunch_step(b: Body, rival: Node, proj: Node, dt: float) -> void:
+	b.hunch_cd = maxf(0.0, b.hunch_cd - dt)
+	b.hunch_t = maxf(0.0, b.hunch_t - dt)
+	if b.hitstun > 0.0 or b.held_t > 0.0 or b.invuln > 0.0:
+		return
+	var threat := hunch_threat(b, rival, proj)
+	if threat == Vector3.ZERO:
+		return
+	b.hunch_t = HUNCH_CUE
+	if b.hunch_cd > 0.0:
+		return
+	b.hunch_cd = HUNCH_COOLDOWN
+	b.invuln = HUNCH_EVADE
+	var side := Vector3(-threat.z, 0, threat.x).normalized()
+	if side.dot(Vector3(-b.pos.x, 0, -b.pos.z)) < 0.0:
+		side = -side                                   # step toward the middle, never off the edge
+	b.vel.x = side.x * HUNCH_STEP
+	b.vel.z = side.z * HUNCH_STEP
+
+
+## The direction a threat is coming from (horizontal, pointing at you), or ZERO if nothing is about to land.
+static func hunch_threat(b: Body, rival: Node, proj: Node) -> Vector3:
+	if rival != null:
+		var bot_atk: Variant = rival.get("atk")
+		var sw: Dictionary = bot_atk if bot_atk != null else rival.get("swing")
+		var f: String = rival.get("fighter")
+		var ab: Body = rival.get("b")
+		if sw.phase in ["windup", "active"] and sw.kind != "throw":
+			var tell := 0.0
+			if bot_atk != null and not sw.get("no_tell", false):
+				tell = BOT_TELL
+			var wind: float = timing(f, sw.kind, sw.dir, sw.get("ramp", 0)).windup + tell
+			var due: bool = (sw.phase == "windup" and wind - sw.t <= HUNCH_LEAD) or (sw.phase == "active" and not sw.hit_done)
+			var m := Combat.move(f, sw.kind, sw.dir)
+			if due and not m.has("proj") and not m.has("nohit") and float(m.get("dmg", 0)) > 0.0:
+				var ryaw: float = rival.get("yaw")
+				var rpitch: float = rival.get("pitch") if rival.get("pitch") != null else 0.0
+				var to := b.pos - ab.pos
+				var h := Vector2(to.x, to.z)
+				var f2 := Vector2(-sin(ryaw), -cos(ryaw))
+				var near := h.length() < 3.2 and absf(to.y) < 2.5 and (h.length() < 0.01 or h.normalized().dot(f2) > 0.5)
+				if near or Combat.in_reach(ab, ryaw, rpitch, b, sw.kind, sw.dir, f):
+					return Vector3(to.x, 0, to.z).normalized() if h.length() > 0.01 else Vector3(f2.x, 0, f2.y)
+	if proj != null:
+		var chest := b.pos + Vector3(0, 0.9, 0)
+		for s in proj.live:
+			if s.target != b or s.get("spent", false) or s.t < s.delay:
+				continue
+			var v: Vector3 = s.vel
+			if v.length_squared() < 0.25:
+				continue
+			var rel: Vector3 = chest - s.pos
+			var tc := rel.dot(v) / v.length_squared()
+			if tc < 0.0 or tc > HUNCH_PROJ:
+				continue
+			if (rel - v * tc).length() > s.r + Tune.RADIUS + 1.4:   # 0.9 to the capsule's ends + 0.5 margin
+				continue
+			var hv := Vector3(v.x, 0, v.z)
+			return hv.normalized() if hv.length() > 0.1 else Vector3(1, 0, 0)
+	return Vector3.ZERO

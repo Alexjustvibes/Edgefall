@@ -7,7 +7,44 @@ class_name Rigs
 static func build(fighter: String, cam: Node3D) -> Dictionary:
 	if fighter == "bender":
 		return build_bender(cam)
+	if fighter == "spiderguy":
+		return build_spiderguy(cam)
 	return build_wizard(cam) if fighter == "wizard" else build_hammer(cam)
+
+
+## SPIDER-GUY: charcoal sleeves, teal gloves with dark knuckle plates. The right wrist carries a compact silk
+## spinner (a small drum with a teal nozzle that glows on specials). Simple original shapes only.
+static func build_spiderguy(cam: Node3D) -> Dictionary:
+	var root := Node3D.new()
+	cam.add_child(root)
+	var suit := _mat(Fighters.SPG_SUIT, 0.75)
+	var glove := _mat(Fighters.SPG_TEAL, 0.5)
+	var plate := _mat("#1a1d22", 0.4, 0.3)
+
+	var pivot := Node3D.new()                                   # left hand: throws silk, guards for the kicks
+	pivot.position = Vector3(-0.24, -0.26, -0.3)
+	root.add_child(pivot)
+	_mesh(pivot, _cyl(0.042, 0.055, 0.24), suit, Vector3(0.02, -0.02, 0.08), Vector3(PI / 2, 0, 0))   # slim sleeve
+	_mesh(pivot, _box(0.085, 0.04, 0.1), glove, Vector3(0, 0, -0.08))
+	_mesh(pivot, _box(0.088, 0.012, 0.04), plate, Vector3(0, 0.024, -0.1))                           # knuckle plate
+	for i in 4:
+		_mesh(pivot, _box(0.017, 0.02, 0.06), glove, Vector3(-0.03 + i * 0.02, 0.0, -0.16))
+	_mesh(pivot, _box(0.02, 0.02, 0.055), glove, Vector3(0.05, 0.0, -0.09), Vector3(0, -0.6, 0))
+	var glow := _glow_mat(Fighters.SPG_TEAL, 0.4, 0.0)          # a thin teal seam that lights on swings
+	_mesh(pivot, _box(0.006, 0.006, 0.2), glow, Vector3(0.04, 0.03, 0.06))
+
+	var spinner := Node3D.new()                                 # right hand: the silk spinner
+	spinner.position = Vector3(0.23, -0.27, -0.3)
+	root.add_child(spinner)
+	_mesh(spinner, _cyl(0.042, 0.055, 0.24), suit, Vector3(-0.02, -0.02, 0.08), Vector3(PI / 2, 0, 0))
+	_mesh(spinner, _box(0.085, 0.04, 0.1), glove, Vector3(0, 0, -0.08))
+	for i in 4:                                                 # fingers curled back, out of the nozzle's way
+		_mesh(spinner, _box(0.017, 0.022, 0.045), glove, Vector3(-0.03 + i * 0.02, -0.015, -0.13), Vector3(-0.7, 0, 0))
+	_mesh(spinner, _cyl(0.03, 0.03, 0.07, 10), plate, Vector3(0, 0.045, -0.02), Vector3(0, 0, PI / 2))   # the drum
+	var nozzle := _glow_mat(Fighters.SPG_TEAL, 0.2, 0.0)
+	_mesh(spinner, _cyl(0.008, 0.014, 0.05, 8), nozzle, Vector3(0, 0.045, -0.07), Vector3(PI / 2, 0, 0))
+	return {"root": root, "pivot": pivot, "base_z": -0.3, "glow": glow,
+		"wand_pivot": spinner, "wand_base_z": -0.3, "wand_glow": nozzle, "dagger": null, "tome": null}
 
 
 ## The Bender: wrapped forearms in a slate-teal robe. The left hand is open (darts, swats, lobs);

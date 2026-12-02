@@ -22,6 +22,7 @@ var _pad_aiming := false        # the current aim was started with a controller 
 var shake_amt := 0.0
 
 var opponent: Body              # who your swings can hit (the bot, for now)
+var rival: Node                 # the opponent's node (bot or other player): SPIDER-GUY's HUNCH reads its swing
 var projectiles: Node           # where your spells go (set by main; tests make their own)
 
 var b := Body.new()
@@ -39,8 +40,9 @@ var swing := {"phase": "idle", "t": 0.0, "kind": "normal", "dir": "neutral", "hi
 var name_hold := 0.0          # seconds the move name stays on screen after a swing
 var pivot: Node3D             # the attack hand swings around this (child of the camera)
 var head_mat: StandardMaterial3D
-var fighter := "hammer"       # "hammer" | "wizard" (see Fighters)
+var fighter := "hammer"       # "hammer" | "wizard" | "bender" | "spiderguy" (see Fighters)
 var rig := {}
+var _tether: MeshInstance3D   # SPIDER-GUY: the silk line while he zips
 
 
 func _ready() -> void:
@@ -59,6 +61,8 @@ func _ready() -> void:
 ## Swap fighters: rebuild what you see of yourself in first person.
 func set_fighter(f: String) -> void:
 	fighter = f
+	b.light = f == "spiderguy"        # SPIDER-GUY: light, and has the HUNCH sense
+	b.hunch = f == "spiderguy"
 	if rig.has("root") and rig.root:
 		rig.root.free()
 	rig = Rigs.build(f, cam)
@@ -77,6 +81,8 @@ func set_fighter(f: String) -> void:
 
 
 func _rest(wand: bool) -> Dictionary:
+	if fighter == "spiderguy":
+		return Fighters.SPG_SPINNER_REST if wand else Fighters.SPG_REST
 	if fighter == "bender":
 		return Fighters.BEN_FOCUS_REST if wand else Fighters.BEN_REST
 	if fighter == "wizard":
@@ -85,6 +91,8 @@ func _rest(wand: bool) -> Dictionary:
 
 
 func _poses(wand: bool) -> Dictionary:
+	if fighter == "spiderguy":
+		return Fighters.SPG_SPINNER_POSES if wand else Fighters.SPG_POSES
 	if fighter == "bender":
 		return Fighters.BEN_FOCUS_POSES if wand else Fighters.BEN_POSES
 	if fighter == "wizard":
@@ -94,7 +102,7 @@ func _poses(wand: bool) -> Dictionary:
 
 ## Wizard specials are cast with the wand (right hand), the Bender's with his focus hand; the rest use the main hand.
 func _uses_wand(kind: String) -> bool:
-	return (fighter == "wizard" or fighter == "bender") and Combat.is_special(kind)
+	return (fighter == "wizard" or fighter == "bender" or fighter == "spiderguy") and Combat.is_special(kind)
 
 
 func _show_tool(tool: String) -> void:
@@ -291,6 +299,8 @@ func update_swing(dt: float) -> void:
 		elif fighter == "bender":
 			Kit.windup_fx(b, m)                              # STONESKIN brace, hang before a hop/dash/slam
 			_elem_glow(m.get("elem", ""), 0.5)
+		elif fighter == "spiderguy":
+			Kit.windup_fx(b, m)                              # hang before a zip / swing / dive
 		if swing.t >= A.windup:
 			swing.phase = "active"
 			swing.t = 0.0
@@ -313,6 +323,8 @@ func update_swing(dt: float) -> void:
 				b.hover_t = maxf(b.hover_t, fx.get("hover", 0.0))
 			if fighter == "bender":                               # hops, dashes, the slam, the ramp, gust slings
 				Kit.active_fx(b, m, yaw, pitch, projectiles, opponent, fighter, swing.dir)
+			elif fighter == "spiderguy":                          # TETHER ZIP, LOOP SWING, DIVE KICK
+				Kit.silk_active_fx(b, m, yaw, pitch, platforms, swing.dir)
 	elif swing.phase == "active":
 		_apply_pose(Combat.lerp_pose(wind, end, Combat.ease_out(minf(1.0, swing.t / A.active))), wand)
 		_glow(hot, wand)
@@ -388,6 +400,8 @@ func _process(dt: float) -> void:
 	cam.rotation = Vector3(pitch, yaw, 0)   # Godot's default rotation order is YXZ, same as the prototype
 	if view_cam:                            # split screen: your half of the screen sees what you see
 		view_cam.global_transform = cam.global_transform
+	if fighter == "spiderguy" or _tether:
+		_draw_tether()
 	if shake_amt > 0.001:                   # screen shake: jitter the view, never your aim
 		cam.global_position += Vector3(randf() - 0.5, randf() - 0.5, 0) * shake_amt
 		cam.rotation.z += (randf() - 0.5) * shake_amt * 0.15
@@ -418,7 +432,12 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 		b.pos = b.held_pos
 		b.vel = Vector3()
 		return
-	if inp.get("jump", false):
+	var jump: bool = inp.get("jump", false)
+	if jump and b.cling_t > 0.0 and b.hitstun == 0.0:    # SPIDER-GUY clinging to a wall: jump off it
+		Kit.wall_jump(b)
+		jumped.emit(true)
+		jump = false
+	if jump:
 		do_jump()
 	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
 	var right := Vector3(cos(yaw), 0, -sin(yaw))
@@ -433,6 +452,10 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 	b.hitstun = maxf(0.0, b.hitstun - dt)
 	b.invuln = maxf(0.0, b.invuln - dt)
 	Kit.tick_status(b, dt)                  # the Bender's element effects wear off (no-op if never touched)
+	if fighter == "spiderguy":
+		b.light = true
+		b.hunch = true
+		Kit.hunch_step(b, rival, projectiles, dt)   # SPIDER-GUY's HUNCH: a tell, and a sidestep every 8 s
 	if b.hitstun > 0.0:
 		wish = Vector3()   # stunned: no control while you're sent flying
 	if b.root_t > 0.0:                      # ROOTED: no walking; jumping (or leaving the ground) breaks it
@@ -448,6 +471,9 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 	var accel: float = Tune.GROUND_ACCEL if b.grounded else st.get("air_accel", Tune.AIR_ACCEL)
 	if b.iced_t > 0.0 and b.grounded:
 		accel *= Kit.ICE_ACCEL                 # on ice: hard to change direction
+	if b.web_t > 0.0:                       # WEBBED by a SPIDER-GUY: slowed
+		max_speed *= Kit.WEB_SLOW
+		accel *= Kit.WEB_SLOW
 	var hv := Vector3(b.vel.x, 0, b.vel.z)
 	var speed_before := hv.length()
 	hv += wish * accel * dt
@@ -471,9 +497,12 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 		hv = Vector3()
 	b.vel.x = hv.x
 	b.vel.z = hv.z
+	var falls := true
+	if fighter == "spiderguy":                           # zip reel, swing arc, wall cling
+		falls = not Kit.silk_move(b, dt, wish, platforms)
 	if b.blast_t > 0.0:                                  # mid BLAST-OFF: a missile, gravity waits
 		b.blast_t -= dt
-	else:
+	elif falls:
 		b.vel.y = maxf(b.vel.y + Tune.GRAVITY * dt, Tune.MAX_FALL)
 	if fighter == "wizard":
 		_float(dt, inp.get("hold_jump", false))
@@ -521,6 +550,38 @@ func respawn(lost_stock: bool) -> void:
 	_prev_pos = b.pos   # no camera streak across the map
 	if lost_stock:
 		rang_out.emit()
+
+
+## SPIDER-GUY's TETHER ZIP: a thin silk line from his right wrist to the anchor while it reels him in.
+func _draw_tether() -> void:
+	if _tether == null:
+		_tether = MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.012
+		cm.bottom_radius = 0.012
+		cm.height = 1.0
+		cm.radial_segments = 6
+		_tether.mesh = cm
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color("#e8fff9")
+		_tether.material_override = mat
+		_tether.top_level = true
+		_tether.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_tether)
+	var on := fighter == "spiderguy" and b.zip_t > 0.0
+	_tether.visible = on
+	if not on:
+		return
+	var from := cam.global_position + cam.global_transform.basis * Vector3(0.23, -0.25, -0.4)
+	var to := b.zip_to - Vector3(0, Kit.ZIP_LIP_UP if b.zip_ledge else 0.0, 0)   # the anchor itself
+	var d := to - from
+	if d.length() < 0.05:
+		_tether.visible = false
+		return
+	_tether.global_position = from + d * 0.5
+	_tether.global_transform.basis = Basis.looking_at(d.normalized(), Vector3.UP if absf(d.normalized().y) < 0.99 else Vector3.FORWARD) \
+		* Basis(Vector3.RIGHT, PI / 2) * Basis.from_scale(Vector3(1, d.length(), 1))
 
 
 ## The Bender's element orbs: the one for the move being made lights up.

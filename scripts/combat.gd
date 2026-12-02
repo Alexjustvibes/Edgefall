@@ -47,12 +47,16 @@ static func move_kind(base: String, grounded: bool) -> String:
 static func attacks(fighter: String) -> Dictionary:
 	if fighter == "bender":
 		return Fighters.BEN_ATTACKS
+	if fighter == "spiderguy":
+		return Fighters.SPG_ATTACKS
 	return Fighters.WIZ_ATTACKS if fighter == "wizard" else ATTACKS
 
 
 static func move(fighter: String, kind: String, dir: String) -> Dictionary:
 	if fighter == "bender":
 		return Fighters.BEN_MOVES[kind][dir]
+	if fighter == "spiderguy":
+		return Fighters.SPG_MOVES[kind][dir]
 	return (Fighters.WIZ_MOVES if fighter == "wizard" else MOVES)[kind][dir]
 
 
@@ -157,9 +161,11 @@ static func apply_hit(target: Body, kind: String, dir: String, yaw: float, fight
 	var m: Dictionary = move(fighter, kind, dir)
 	if m.has("elem"):                                  # the Bender's moves follow their element's rules (Kit)
 		return Kit.elem_hit(target, m, kind, dir, yaw, fighter, bonus)
+	if m.has("silk"):                                  # SPIDER-GUY's moves: webs, roots (Kit)
+		return Kit.silk_hit(target, m, kind, dir, yaw, fighter)
 	target.damage = minf(999.0, target.damage + m.dmg)
 	var speed: float = m.base + m.growth * target.damage
-	if target.iced_t > 0.0 or target.brace_t > 0.0:   # on a Bender's ice patch, or braced in STONESKIN
+	if target.iced_t > 0.0 or target.brace_t > 0.0 or target.light:   # ice patch, STONESKIN, or a light SPIDER-GUY
 		speed *= Kit.kb_scale(target)
 	target.root_t = 0.0                                # any hit breaks a root
 	target.slam = false

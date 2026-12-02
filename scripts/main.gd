@@ -80,6 +80,8 @@ func _ready() -> void:
 	bot.platforms = player.platforms
 	bot.target = player.b
 	player.opponent = bot.b
+	player.rival = bot                 # SPIDER-GUY's HUNCH reads the other side's swing
+	bot.rival = player
 	add_child(bot)
 	sfx = SfxScript.new()
 	add_child(sfx)
@@ -119,7 +121,7 @@ func _ready() -> void:
 	var fi := args.find("--fighter")
 	if fi >= 0 and fi + 1 < args.size():
 		player.set_fighter(args[fi + 1])
-	var bf := args.find("--bot-fighter")              # dev: the bot plays "wizard" or "bender" instead of the hammer
+	var bf := args.find("--bot-fighter")              # dev: the bot plays "wizard", "bender" or "spiderguy"
 	if bf >= 0 and bf + 1 < args.size():
 		bot.set_fighter(args[bf + 1])
 	var i := args.find("--screenshot")
@@ -146,6 +148,7 @@ func set_mode(m: String, pad := -2) -> bool:
 	player.hand_raise = SPLIT_HAND_RAISE if versus else 0.0
 	player.set_fighter(player.fighter)              # rebuild the hands on the right layer
 	player.opponent = player2.b if versus else bot.b
+	player.rival = player2 if versus else bot
 	bot.visible = not versus
 	bot.set_process(not versus)
 	if player2:
@@ -153,6 +156,7 @@ func set_mode(m: String, pad := -2) -> bool:
 		player2.set_process(versus)
 		player2.set_process_unhandled_input(versus)
 		player2.opponent = player.b
+		player2.rival = player
 	_build_split(versus)
 	_reset_fighters()
 	return true
@@ -171,6 +175,7 @@ func _ensure_player2() -> void:
 	player2.cam.current = false
 	player2.projectiles = projectiles
 	player2.opponent = player.b
+	player2.rival = player
 	player2.live = false
 	player2.rang_out.connect(_on_ring_out_p2)
 	player2.hit_landed.connect(_on_p2_hit)

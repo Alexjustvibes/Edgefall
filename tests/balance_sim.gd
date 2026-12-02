@@ -32,6 +32,8 @@ func setup(fighter: String, seed_val: int) -> void:
 	p.opponent = bot.b
 	p.projectiles = proj
 	bot.projectiles = proj
+	p.rival = bot                   # only SPIDER-GUY's HUNCH reads these
+	bot.rival = p
 	bot.aware = fighter != "hammer"
 	var box := [seed_val]
 	bot.rand = func() -> float:
@@ -46,6 +48,7 @@ func setup(fighter: String, seed_val: int) -> void:
 	cd = 0.0
 	pending_release = -1
 	dart_chain = 0
+	silk_chain = 0
 	move_use = {}
 	hits_taken = 0
 	hits_landed = 0
@@ -100,6 +103,8 @@ func think(fighter: String) -> Dictionary:
 			p.release_aim()
 	if fighter == "bender":
 		return think_bender(P, D, dx, dz, dist, dy)
+	if fighter == "spiderguy":
+		return think_spiderguy(P, D, dist, dx, dz, dy)
 	# --- recovery: off the stage and in the air → head home ---
 	if not P.grounded and (off_stage(P) or P.pos.y < -0.5):
 		p.yaw = atan2(P.pos.x, P.pos.z)                       # face the stage
@@ -246,6 +251,93 @@ func think_bender(P: Body, D: Body, dx: float, dz: float, dist: float, dy: float
 	return inp
 
 
+## The SPIDER-GUY auto-player: hang around 2.5-5 m, web the bot (SILK SHOT bursts, SNARE NET, TRIPLINE),
+## REEL-IN a snared bot and kick it toward the edge (WHIP KICK), HANDSPRING KICK as anti-air, LOOP SWING
+## through it at KO %. Recovery: wall cling + jump, TETHER ZIP to the ledge, double jump, LOOP SWING.
+var silk_chain := 0
+
+func think_spiderguy(P: Body, D: Body, dist: float, dx: float, dz: float, dy: float) -> Dictionary:
+	var inp := {}
+	if not P.grounded and (off_stage(P) or P.pos.y < -0.5):
+		var ready: bool = p.swing.phase == "idle" and P.hitstun == 0.0 and not p.aim.active
+		var pending: String = p.aim.dir if p.aim.active else (p.swing.dir if p.swing.phase != "idle" else "")
+		var plan := Kit.spider_recovery(P, ready, pending)      # the same plan the bot uses
+		p.yaw = plan.yaw
+		inp.w = plan.act != "swing" and pending != "right"
+		if plan.act == "wall_jump" or plan.act == "jump":
+			inp.jump = true
+		elif plan.act == "zip":
+			p.pitch = plan.pitch
+			attack("special", "up")                               # TETHER ZIP to the ledge
+		elif plan.act == "swing":
+			attack("special", "right")                            # LOOP SWING home
+		return inp
+	if p.swing.phase == "idle" and not p.aim.active:
+		p.yaw = atan2(-dx, -dz)
+		p.pitch = clampf(atan2(dy + 0.4, maxf(dist, 0.1)), -0.8, 0.8)
+	var edge_close := absf(P.pos.x) > STAGE.x - 1.5 or absf(P.pos.z) > STAGE.y - 1.5
+	inp.w = dist > 5.0 and not edge_close
+	inp.s = dist < 2.0 and not edge_close
+	if edge_close:
+		var home := Vector3(-P.pos.x, 0, -P.pos.z).normalized()
+		var right := Combat.right_of(p.yaw)
+		inp.d = right.dot(home) > 0.2
+		inp.a = right.dot(home) < -0.2
+		inp.w = Combat.fwd_of(p.yaw).dot(home) > 0.2 or inp.w
+	if cd > 0.0 or p.swing.phase != "idle" or P.hitstun > 0.0 or p.aim.active:
+		return inp
+	var side := "left" if edge_dir() == "left" else "right"
+	var hand := Tune.EYE - 0.25
+	if not P.grounded:
+		if dist < 2.3 and absf(dy) < 2.0:
+			attack("normal", "neutral" if randf() < 0.4 else side)    # CORKSCREW / SCISSOR KICK
+		elif dy > 1.0 and dist < 2.0:
+			attack("normal", "up")                                # FLIP KICK
+		elif dy < -1.0 and dist < 2.5 and not off_stage(P):
+			attack("normal", "down")                              # DIVE KICK
+		elif dy < -1.0 and dist < 4.0:
+			attack("special", "down")                             # SILK DROP
+		else:
+			attack("special", "neutral")                          # REEL-IN
+		cd = 0.3
+	elif not D.grounded and dy > 1.6 and dy < 4.0 and dist < 3.0:
+		inp.jump = true                                           # hop up after it
+	elif silk_chain > 0 and dist < 10.0:
+		silk_chain -= 1
+		attack("normal", "neutral")                               # SILK SHOT burst
+		cd = 0.0
+	elif dist < 2.6 and absf(dy) < 1.5:
+		if dy > 0.8 or randf() < 0.25:
+			attack("normal", "up")                                # HANDSPRING KICK
+		elif D.damage > 90.0 and randf() < 0.6:
+			attack("special", side)                               # LOOP SWING through it
+		else:
+			attack("normal", side)                                # WHIP KICK toward the edge
+		cd = 0.3
+	elif dy > 1.5 and dist < 2.0:
+		attack("normal", "up")
+		cd = 0.35
+	elif (D.root_t > 0.0 or D.web_t > 0.0) and dist > 3.2 and dist < 11.0 and randf() < 0.7:
+		attack("special", "neutral")                              # REEL-IN, then kick
+		cd = 0.2
+	elif randf() < 0.35:
+		silk_chain = 2
+		attack("normal", "neutral")
+		cd = 0.0
+	elif randf() < 0.45 and D.grounded and dist < 9.0:
+		p.pitch = Kit.lob_pitch(dist, dy + 0.3 - hand, 16.0, 22.0)
+		attack("normal", "down")                                  # SNARE NET
+		cd = 0.4
+	elif randf() < 0.3 and D.grounded and dist > 2.5 and dist < 8.0:
+		p.pitch = -atan2(Tune.EYE, dist)
+		attack("special", "down")                                 # TRIPLINE
+		cd = 0.5
+	else:
+		attack("special", "neutral")                              # REEL-IN
+		cd = 0.3
+	return inp
+
+
 func play(fighter: String, seed_val: int) -> Dictionary:
 	seed(seed_val)
 	setup(fighter, seed_val)
@@ -310,6 +402,7 @@ func duel(fa: String, fb: String, seed_val: int, swap: bool) -> Dictionary:
 		me.target = them.b
 		me.projectiles = pj
 		me.aware = them.fighter != "hammer"           # reads spells only when the other side casts them
+		me.rival = them                               # only SPIDER-GUY's HUNCH reads this
 		var box := [pair[2]]
 		me.rand = func() -> float:
 			box[0] = (box[0] * 16807) % 2147483647
@@ -374,8 +467,12 @@ func _init() -> void:
 	summary("hammer", seeds)
 	summary("wizard", seeds)
 	summary("bender", seeds)
+	summary("spiderguy", seeds)
 	print("HEAD-TO-HEAD (bot vs bot: both sides played by bot.gd; 8 seeds × both starting sides = 16 matches)")
 	duel_summary("bender", "hammer", seeds)
 	duel_summary("bender", "wizard", seeds)
 	duel_summary("wizard", "hammer", seeds)
+	duel_summary("spiderguy", "hammer", seeds)
+	duel_summary("spiderguy", "wizard", seeds)
+	duel_summary("spiderguy", "bender", seeds)
 	quit()

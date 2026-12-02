@@ -47,8 +47,11 @@ var _sprinting := false
 # ---- kit mode: the bot can also play a ranged kit (the Bender, or the Wizard) instead of the hammer ----
 # fighter = "hammer" runs the prototype's bot exactly as before; anything else runs _kit_tick.
 const ROOT_REACT := 0.25         # s before a rooted bot jumps out of it
-const KIT_COLOR := {"hammer": "#d9534f", "wizard": "#5a3f9e", "bender": "#2c5f66"}
+const KIT_COLOR := {"hammer": "#d9534f", "wizard": "#5a3f9e", "bender": "#2c5f66", "spiderguy": "#2f353d"}
+const SPACING := {"bender": [3.5, 7.5], "spiderguy": [1.0, 2.4]}   # kit mode's favourite range (default 3-5.5 m)
 var fighter := "hammer"
+var rival: Node                  # the opponent's node: SPIDER-GUY's HUNCH reads its swing (null = spells only)
+var _cling_wait := 0.0
 var pitch := 0.0                 # kit mode aims up/down (the hammer bot always swings level)
 var respawn_at := RESPAWN        # where it comes back after a KO (bot-vs-bot sims move one of them)
 var _root_wait := 0.0
@@ -177,6 +180,8 @@ func choose_attack() -> Dictionary:
 ## Play a different fighter (kit mode) or the hammer. Recolours the body.
 func set_fighter(f: String) -> void:
 	fighter = f
+	b.light = f == "spiderguy"
+	b.hunch = f == "spiderguy"
 	if _body_mat:
 		_body_mat.albedo_color = Color(KIT_COLOR.get(f, "#d9534f"))
 
@@ -294,6 +299,8 @@ func tick(dt: float) -> void:
 	var acc := ACCEL if b.grounded else AIR_ACCEL
 	if b.iced_t > 0.0 and b.grounded:
 		acc *= Kit.ICE_ACCEL                # on a Bender's ice patch: slidey
+	if b.web_t > 0.0:
+		acc *= Kit.WEB_SLOW                 # WEBBED by a SPIDER-GUY: slowed
 	hv += wish * acc * dt
 	if b.grounded and wish.length_squared() == 0.0:
 		var fr := 5.0 if b.hitstun > 0.0 else Tune.FRICTION
@@ -301,6 +308,8 @@ func tick(dt: float) -> void:
 			fr *= Kit.ICE_FRICTION
 		hv *= maxf(0.0, 1.0 - fr * dt)
 	var top := SPRINT_SPEED if aware and (_sprinting or _dodge_t > 0.0) else SPEED
+	if b.web_t > 0.0:
+		top *= Kit.WEB_SLOW
 	var cap := top if (b.grounded and b.hitstun == 0.0) else maxf(top, before - 4.0 * dt)
 	if hv.length() > cap:
 		hv = hv.normalized() * cap
@@ -413,6 +422,11 @@ func _kit_tick(dt: float) -> void:
 	b.hitstun = maxf(0.0, b.hitstun - dt)
 	cooldown = maxf(0.0, cooldown - dt)
 	Kit.tick_status(b, dt)
+	if fighter == "spiderguy":
+		b.light = true
+		b.hunch = true
+		b.invuln = maxf(0.0, b.invuln - dt)          # the HUNCH evasion wears off (bots have no other invuln)
+		Kit.hunch_step(b, rival, projectiles, dt)   # HUNCH: a tell, and a sidestep every 8 s
 	var a := atk
 	var dx := target.pos.x - b.pos.x
 	var dz := target.pos.z - b.pos.z
@@ -444,6 +458,8 @@ func _kit_tick(dt: float) -> void:
 			if cooldown == 0.0 and absf(angle_to(yaw, want_yaw)) < CONE and target.invuln == 0.0 and absf(dy) < 6.0:
 				if fighter == "bender":
 					_bender_pick(a, dist, dy)
+				elif fighter == "spiderguy":
+					_spider_pick(a, dist, dy)
 				else:
 					_wizard_pick(a, dist, dy)
 	elif a.phase != "idle":
@@ -476,6 +492,8 @@ func _kit_swing(a: Dictionary, dt: float) -> void:
 			Kit.wizard_fx(b, m, yaw, pitch)
 			if fighter == "bender":
 				Kit.active_fx(b, m, yaw, pitch, projectiles, target, fighter, a.dir)
+			elif fighter == "spiderguy":
+				Kit.silk_active_fx(b, m, yaw, pitch, platforms, a.dir)
 	elif a.phase == "active":
 		Kit.active_tick(b, m)
 		if not a.hit_done and not m.has("proj") and not m.has("nohit") and m.get("dmg", 0) > 0 \
@@ -501,6 +519,8 @@ func _kit_move(wish: Vector3, dt: float, recovering: bool) -> void:
 	var acc: float = ACCEL if b.grounded else AIR_ACCEL * air_k
 	if b.iced_t > 0.0 and b.grounded:
 		acc *= Kit.ICE_ACCEL
+	if b.web_t > 0.0:
+		acc *= Kit.WEB_SLOW
 	hv += wish * acc * dt
 	if b.grounded and wish.length_squared() == 0.0:
 		var fr := 5.0 if b.hitstun > 0.0 else Tune.FRICTION
@@ -508,6 +528,8 @@ func _kit_move(wish: Vector3, dt: float, recovering: bool) -> void:
 			fr *= Kit.ICE_FRICTION
 		hv *= maxf(0.0, 1.0 - fr * dt)
 	var top := SPRINT_SPEED if (_sprinting or _dodge_t > 0.0) else SPEED
+	if b.web_t > 0.0:
+		top *= Kit.WEB_SLOW
 	var cap := top if (b.grounded and b.hitstun == 0.0) else maxf(top, before - 4.0 * dt)
 	if hv.length() > cap:
 		hv = hv.normalized() * cap
@@ -515,9 +537,12 @@ func _kit_move(wish: Vector3, dt: float, recovering: bool) -> void:
 		hv = Vector3()
 	b.vel.x = hv.x
 	b.vel.z = hv.z
+	var falls := true
+	if fighter == "spiderguy":                          # zip reel, swing arc, wall cling (wish into a wall = cling)
+		falls = not Kit.silk_move(b, dt, wish.normalized() if wish.length_squared() > 0.0 else wish, platforms)
 	if b.blast_t > 0.0:
 		b.blast_t -= dt
-	else:
+	elif falls:
 		b.vel.y = maxf(b.vel.y + Tune.GRAVITY * dt, Tune.MAX_FALL)
 	if fighter == "wizard":
 		Kit.float_step(b, dt, recovering)
@@ -532,8 +557,8 @@ func _kit_move(wish: Vector3, dt: float, recovering: bool) -> void:
 
 ## Keep its favourite range: close in when far, back off when crowded (not off the edge), strafe between.
 func _kit_spacing(dist: float, dt: float) -> Vector3:
-	var lo := 3.5 if fighter == "bender" else 3.0
-	var hi := 7.5 if fighter == "bender" else 5.5
+	var lo: float = SPACING.get(fighter, [3.0, 5.5])[0]
+	var hi: float = SPACING.get(fighter, [3.0, 5.5])[1]
 	var tx := clampf(target.pos.x, -STAGE.x + 1.0, STAGE.x - 1.0)
 	var tz := clampf(target.pos.z, -STAGE.y + 1.0, STAGE.y - 1.0)
 	var to := Vector3(tx - b.pos.x, 0, tz - b.pos.z)
@@ -560,6 +585,8 @@ func _kit_spacing(dist: float, dt: float) -> Vector3:
 
 ## Off the stage: head home with its own recovery.
 func _kit_recover(a: Dictionary) -> Vector3:
+	if fighter == "spiderguy":
+		return _spider_recover(a)
 	var home := Vector3(-b.pos.x, 0, -b.pos.z).normalized()
 	yaw = atan2(b.pos.x, b.pos.z)                           # face the stage
 	if a.phase != "idle" or b.hitstun > 0.0:
@@ -652,6 +679,77 @@ func _bender_pick(a: Dictionary, dist: float, dy: float) -> void:
 			_kit_start(a, "normal", "up", 0.5)                            # CINDER ARC
 		elif dist < 7.0:
 			_kit_start(a, "normal", _edge_side(), 0.5)                    # SLEET FAN
+
+
+## SPIDER-GUY off the stage (Kit.spider_recovery decides): cling and jump off the wall, LOOP SWING and the
+## double jump to close the distance, TETHER ZIP once the ledge is within the line's reach.
+func _spider_recover(a: Dictionary) -> Vector3:
+	var home := Vector3(-b.pos.x, 0, -b.pos.z).normalized()
+	var plan := Kit.spider_recovery(b, a.phase == "idle" and b.hitstun == 0.0, a.dir if a.phase != "idle" else "")
+	yaw = plan.yaw
+	if plan.act == "wall_jump":
+		Kit.wall_jump(b)
+	elif plan.act == "jump":
+		b.vel.y = Tune.AIR_JUMP_V
+		b.air_jumps += 1
+	elif plan.act == "zip":
+		pitch = plan.pitch
+		_kit_start(a, "special", "up", 0.3, false)                # TETHER ZIP to the ledge
+	elif plan.act == "swing":
+		_kit_start(a, "special", "right", 0.3, false)             # LOOP SWING, aimed so it carries you home
+	return home
+
+
+## SPIDER-GUY: web them (SILK SHOT bursts, SNARE NET, TRIPLINE), REEL-IN and kick, WHIP KICK toward the edge.
+func _spider_pick(a: Dictionary, dist: float, dy: float) -> void:
+	var roll: float = rand.call()
+	if b.grounded:
+		if not target.grounded and dy > 1.6 and dy < 4.0 and dist < 3.0:
+			b.vel.y = Tune.JUMP_V                                     # hop up after an airborne foe
+			b.grounded = false
+			return
+		if _chain > 0 and dist < 10.0:
+			_chain -= 1
+			_kit_start(a, "normal", "neutral", 0.0)                   # SILK SHOT burst
+		elif dist < 2.6 and absf(dy) < 1.5:
+			if dy > 0.8 or roll < 0.25:
+				_kit_start(a, "normal", "up", 0.5)                    # HANDSPRING KICK
+			elif target.damage > 80.0 and roll < 0.6:
+				_kit_start(a, "special", _edge_side(), 0.6)           # LOOP SWING through them toward the edge
+			else:
+				_kit_start(a, "normal", _edge_side(), 0.45)           # WHIP KICK toward the edge
+		elif dy > 1.5 and dist < 2.0:
+			_kit_start(a, "normal", "up", 0.5)                        # HANDSPRING KICK: anti-air
+		elif dist < 4.5 and (target.hitstun > 0.0 or target.root_t > 0.0 or roll < 0.5):
+			cooldown = 0.1                                            # reeled in / snared / close: step in and kick
+		elif (target.root_t > 0.0 or target.web_t > 0.0) and dist > 3.2 and dist < 11.0 and roll < 0.8:
+			_kit_start(a, "special", "neutral", 0.15)                 # REEL-IN the snared foe, then kick
+		elif dist > 10.0:
+			if roll < 0.5:
+				_chain = 1
+				_kit_start(a, "normal", "neutral", 0.0)
+		elif roll < 0.3:
+			_chain = 1
+			_kit_start(a, "normal", "neutral", 0.0)                   # SILK SHOT x2: webbed
+		elif roll < 0.6 and target.grounded and dist < 9.0:
+			pitch = Kit.lob_pitch(dist, dy + 0.3 - (Tune.EYE - 0.25), 16.0, 22.0)
+			_kit_start(a, "normal", "down", 0.5)                      # SNARE NET
+		elif roll < 0.72 and target.grounded and dist > 2.5 and dist < 8.0:
+			pitch = -atan2(Tune.EYE, dist)
+			_kit_start(a, "special", "down", 0.6)                     # TRIPLINE at their feet
+		else:
+			_kit_start(a, "special", "neutral", 0.6)                  # REEL-IN
+	else:
+		if dist < 2.3 and absf(dy) < 2.0:
+			_kit_start(a, "normal", "neutral" if roll < 0.4 else _edge_side(), 0.4)   # CORKSCREW / SCISSOR KICK
+		elif dy > 1.0 and dist < 2.0:
+			_kit_start(a, "normal", "up", 0.4)                        # FLIP KICK
+		elif dy < -1.0 and dist < 2.5 and not off_main_stage(b):
+			_kit_start(a, "normal", "down", 0.5)                      # DIVE KICK
+		elif dy < -1.0 and dist < 4.0:
+			_kit_start(a, "special", "down", 0.5)                     # SILK DROP
+		elif dist < 9.0:
+			_kit_start(a, "special", "neutral", 0.4)                  # REEL-IN
 
 
 func _wizard_pick(a: Dictionary, dist: float, dy: float) -> void:

@@ -313,3 +313,46 @@ The control row matters: the prototype hammer-bot loses to *any* zoner-bot, so "
 **Tests:** new `tests/bender_test.gd` (**46/46**): every move's hit, damage and direction, roots and what breaks them, every element interaction, and recovery from 6, 9 and 12 m out. **Hammer and Wizard are byte-identical:** the HAMMER and WIZARD balance lines, movement parity, the seeded browser fight, aim, spells, float, wand, grab, Wizard melee, match flow and boot (0 errors) all match the pre-change run. `versus_test` now presses the D-pad a full lap of the 3-fighter roster (it used to press twice to wrap back to the hammer). A few real-input lines in `pad_test`/`versus_test` (a stick flick read against frame timing, all on the hammer) give different results on repeated runs of the same code headless. The baseline run itself showed "JAB 3%" where this log's split-screen entry recorded "RIGHT SWEEP 7%".
 
 **Next:** 🧑 pick The Bender and judge the curves, the root and the recovery.
+
+---
+
+## Bonus: SPIDER-GUY, a Fourth Fighter 🕸️🤸🤖
+**2026-12-01**
+
+A fourth fighter: **SPIDER-GUY**, a light, quick acrobat with silk lines. His left hand throws silk, his feet do the melee, and a silk spinner on his right wrist fires the specials. Same controls as everyone else; the only new input is holding toward the stage wall in the air to cling. The full moveset and every exact rule are in `design/SPIDERGUY.md`.
+
+**What makes him different:**
+- **Silk instead of stuns.** SILK SHOT **webs** you (1.2 s at ×0.6 speed and acceleration, never stopped). SNARE NET, SILK DROP and the floor trap TRIPLINE **root** grounded foes for 0.5–0.6 s, using the Bender's root rules (roots never block attacks; jump or any hit breaks them).
+- **REEL-IN** pulls you toward him in a short hop that lands you ~1.8 m in front of him, a set-up for a kick (WHIP KICK toward the edge is his KO tool). The tug's hitstun is only 0.25 s, so it's not a lock.
+- **Movement:** TETHER ZIP reels him to the ledge or a platform top within 40° of his aim and 16 m (once per trip into the air). LOOP SWING is a pendulum arc that dips, then rises, kicking anyone on the way. He **clings to the stage's walls** (2 per trip, 0.8 s each) and leaps off without using his air jump. Fast feet (8.6 / 12.6 m/s), air control 30, and he's light (×1.04 knockback).
+- **HUNCH**, a deterministic sense: when an opponent's melee is 0.1 s from going active within reach, or a spell is 0.15 s from reaching him, a small teal `!   HUNCH   !` tell appears over the crosshair. Once every 8 s he also auto-sidesteps (0.3 s of evasion, 9 m/s toward the middle of the stage).
+- **Looks:** charcoal suit, teal gloves/spinner/goggles, simple shapes. Original move names: SILK SHOT, HANDSPRING KICK, SNARE NET, WHIP KICK, CORKSCREW / FLIP / DIVE / SCISSOR KICK, REEL-IN, TETHER ZIP, TRIPLINE, LOOP SWING, SILK DROP.
+
+**Built along the way:** SPIDER-GUY's rules in `kit.gd` (`silk_hit`, `yank`, `zip_anchor`, `silk_move`, `wall_normal`, `hunch_step`, and `spider_recovery`, a recovery plan shared by the bot and the sim), a `trap` projectile shape plus silk/net/line visuals, a first-person rig and a split-screen body, HUD lines (`WEBBED`, `CLINGING`, `ZIP ● SWING ● CLING ●●`, `HUNCH 6s`), the menu and split-screen pick, and kit mode for the bot. Every shared-code hook is gated on SPIDER-GUY's own move keys or Body fields, so nothing changes for anyone he hasn't touched.
+
+**Bugs the sim found:**
+- **A bot bug:** bots never counted `invuln` down (they never had any), so the bot SPIDER-GUY's first HUNCH sidestep made him permanently untouchable. That showed up as 0 hits taken and 16/16 timeouts. It's fixed in the spider-only branch.
+- **REEL-IN was a stun-lock** (hitstun for the whole hop). Capped at 0.25 s.
+- **The bot's recovery** zipped while the ledge was out of reach and never swung. Replaced with the shared plan.
+
+**Balance (same 8 seeds):**
+| | vs the bot | avg match | hits taken / match |
+|---|---|---|---|
+| Hammer | 8/8 | 61 s | 3 |
+| Wizard | 8/8 | 68 s | 0 |
+| Bender | 8/8 | 103 s | 3 |
+| SPIDER-GUY | 8/8 | 107 s | 9 |
+
+| Head-to-head (bot.gd on both sides, 16 matches) | Wins | Avg match | Stocks left |
+|---|---|---|---|
+| SPIDER-GUY vs Hammer | 16/16 | 140 s | 1.8 vs 0.0 |
+| SPIDER-GUY vs Wizard | 0/16 | 157 s | 0.0 vs 2.1 |
+| SPIDER-GUY vs Bender | 0/16 | 128 s | 0.0 vs 2.6 |
+
+**Open decision:** bot-vs-bot, he beats the hammer bot but loses every match to the zoner bots. Instrumented: nearly every knock-off is a projectile, and his damage comes in small pieces (about a third of what they deal). That's the same zoner-beats-melee-bot pattern as the Hammer control row, but it's not "competitive" yet. I stopped tuning rather than inflate him to beat a bot's blind spot. If the playtest agrees he's weak, the next levers are KO power (WHIP KICK / LOOP SWING growth) and HUNCH's cooldown.
+
+**Tests:** new `tests/spiderguy_test.gd` (**47/47**): every move's hit, damage and direction; webbed slow; net, trap and drop roots and what breaks them; REEL-IN pulls grounded and airborne foes to ~2 m; the zip's ledge preference, free zip and once-per-air; LOOP SWING's arc; the wall cling, leap-off and 2-cling limit; TETHER ZIP recovery from 6, 9 and 12 m out; the HUNCH timing, tell, cooldown, spell dodge and edge-safe direction; and the roster. **Hammer, Wizard and Bender are byte-identical:** the HAMMER, WIZARD and BENDER balance lines and the three existing head-to-head rows match the pre-change run exactly, as do bender (46/46), movement parity, the seeded browser fight, aim, spells, float, wand, grab, Wizard melee and match flow. Boot shows 0 errors. `versus_test` now laps a 4-fighter roster (P2 still lands on the hammer). `pad_test`'s stick-look and flick lines vary between repeated runs of the same code (0.84–0.94 rad; JAB / RIGHT SWEEP), as noted before.
+
+**Not done here:** no screenshots (headless environment), so the rig, body, silk visuals and HUNCH tell haven't been checked by eye. No `.exe` rebuild.
+
+**Next:** 🧑 pick SPIDER-GUY (and split screen) and judge the looks, the zip/cling recovery and the HUNCH tell; then decide on the zoner match-up.

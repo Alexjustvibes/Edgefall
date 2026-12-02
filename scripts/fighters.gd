@@ -9,11 +9,12 @@ class_name Fighters
 ##   tool   = which prop the left hand shows: "dagger" | "tome" | "palm"
 ##   todo   = "MQ2"/"MQ3"/… : the move is named and animates, but doesn't hit until that checkpoint
 
-const ORDER := ["hammer", "wizard", "bender"]
+const ORDER := ["hammer", "wizard", "bender", "spiderguy"]
 
 # Movement stats per fighter (anything not listed uses the hammer's numbers in Tune).
 # The Bender's wind gives him a little more air control (AIR_ACCEL is 22 for everyone else).
-const STATS := {"bender": {"air_accel": 26.0}}
+# SPIDER-GUY is quick on his feet and steers hard in the air.
+const STATS := {"bender": {"air_accel": 26.0}, "spiderguy": {"walk": 8.6, "sprint": 12.6, "air_accel": 30.0}}
 
 # name = menus and results, short = tight HUD spots
 const INFO := {
@@ -21,6 +22,8 @@ const INFO := {
 	"wizard": {"name": "WIZARD-RANGER", "short": "WIZARD", "blurb": "Dagger and tome in the left hand, a wand of spells in the right."},
 	"bender": {"name": "THE BENDER", "short": "BENDER",
 		"blurb": "Stone, rime, cinder and gust: four elements, one pair of hands. Curve your shots with the drag."},
+	"spiderguy": {"name": "SPIDER-GUY", "short": "SPIDER-GUY",
+		"blurb": "A light, quick acrobat with silk lines: snare, reel them in, zip to the ledge. A hunch warns him of hits."},
 }
 
 # ---------- the Wizard-Ranger ----------
@@ -258,3 +261,122 @@ const BEN_FOCUS_REST := WAND_REST
 const BEN_FOCUS_POSES := WAND_POSES
 # The element orb colours (first-person rig, split-screen body, projectiles)
 const ELEM_COLOR := {"stone": "#9a7a55", "rime": "#9fe6ff", "cinder": "#ff7a1a", "gust": "#d8f5e6"}
+
+
+# ---------- SPIDER-GUY ----------
+# A light, quick acrobat. The left hand throws silk (SILK SHOT, SNARE NET); his feet do the melee (kicks);
+# the right wrist's silk spinner fires the specials (REEL-IN, TETHER ZIP, TRIPLINE, LOOP SWING, SILK DROP).
+# Every SPIDER-GUY move has "silk": true, so its hit goes through Kit.silk_hit. His rules (see Kit):
+#   WEBBED  "web"  = s of slow on the target (walk/air speed and acceleration ×0.6). Not a stun.
+#   ROOT    "root" = s of root on a grounded foe (the Bender's rules: never blocks attacks, jump/hit breaks it)
+#   YANK    "yank" = pulls the foe to `stop` m in front of you in a short hop (REEL-IN)
+#   zip / swing / dive = movement specials (TETHER ZIP, LOOP SWING, DIVE KICK)
+#   LIGHT   he takes ×1.08 knockback.   CLING  hold toward a stage wall in the air: cling, jump off.
+#   HUNCH   a passive sense: a tell when a hit is about to land, plus an auto-sidestep once every 8 s.
+
+const SPG_ATTACKS := {
+	"normal": {"neutral": "SILK SHOT", "up": "HANDSPRING KICK", "down": "SNARE NET", "left": "WHIP KICK ←", "right": "WHIP KICK →",
+		"windup": 0.10, "active": 0.12, "recover": 0.18},
+	"special": {"neutral": "REEL-IN", "up": "TETHER ZIP", "down": "TRIPLINE", "left": "LOOP SWING ←", "right": "LOOP SWING →",
+		"windup": 0.28, "active": 0.16, "recover": 0.34},
+	"normalAir": {"neutral": "CORKSCREW KICK", "up": "FLIP KICK", "down": "DIVE KICK", "left": "SCISSOR KICK ←", "right": "SCISSOR KICK →",
+		"windup": 0.08, "active": 0.14, "recover": 0.16},
+	"specialAir": {"neutral": "REEL-IN", "up": "TETHER ZIP", "down": "SILK DROP", "left": "LOOP SWING ←", "right": "LOOP SWING →",
+		"windup": 0.18, "active": 0.20, "recover": 0.30},
+}
+
+# REEL-IN: a fast silk line along your aim (~12 m). On a hit it YANKS them to 1.8 m in front of you in a
+# short hop (~0.4 s); the tug's hitstun is only 0.25 s, so they can act before they land: a set-up, not a lock.
+# Same on the ground and in the air.
+const REEL_IN := {"dmg": 4, "base": 4.0, "growth": 0.0, "kv": {"f": -1.0, "u": 0.3}, "t": [0.14, 0.06, 0.22], "silk": true,
+	"yank": {"stop": 1.8, "up": 5.0},
+	"proj": {"shape": "shot", "hand": "wand", "speed": 36.0, "life": 0.34, "radius": 0.35, "lead": 0.5, "silk": true,
+		"tether": true, "color": "#7ff0e0"}}
+# TETHER ZIP: a silk line to a point along your aim; it prefers a ledge or the top of a platform (see Kit.zip_anchor)
+# and reels you to it. Once per trip into the air (a ground zip counts). His recovery.
+const TETHER_ZIP := {"dmg": 0, "base": 0.0, "growth": 0.0, "t": [0.12, 0.06, 0.24], "silk": true, "nohit": true, "zip": true}
+# LOOP SWING: a pendulum swing to the drag side (slanted forward): dips, then rises, ~6 m along. Kicks anyone
+# you swing through. The boost is once per trip into the air (a ground swing counts).
+const LOOP_SWING_L := {"dmg": 9, "base": 8.0, "growth": 0.16, "kv": {"r": -1.0, "u": 0.5, "f": 0.2}, "t": [0.08, 0.40, 0.20],
+	"shape": "body", "silk": true, "swing": true}
+const LOOP_SWING_R := {"dmg": 9, "base": 8.0, "growth": 0.16, "kv": {"r": 1.0, "u": 0.5, "f": 0.2}, "t": [0.08, 0.40, 0.20],
+	"shape": "body", "silk": true, "swing": true}
+
+const SPG_MOVES := {
+	"normal": {
+		# SILK SHOT: a quick glob of silk along your aim (~10 m). WEBS them (slowed 1.2 s); barely moves them.
+		"neutral": {"dmg": 2, "base": 3.0, "growth": 0.04, "kv": {"f": 1.0, "u": 0.1}, "t": [0.06, 0.04, 0.14], "silk": true,
+			"web": 1.2,
+			"proj": {"shape": "shot", "speed": 30.0, "life": 0.34, "radius": 0.3, "lead": 0.5, "kb_travel": true, "silk": true,
+				"color": "#e8fff9"}},
+		# HANDSPRING KICK: flip onto your hands and kick straight up. Anti-air (hits above and right next to you).
+		"up": {"dmg": 7, "base": 6.5, "growth": 0.13, "kv": {"u": 1.0, "f": 0.2}, "t": [0.07, 0.10, 0.18], "shape": "above",
+			"silk": true},
+		# SNARE NET: a lobbed net (aim higher to throw farther). Grounded foe: ROOTED 0.5 s and webbed.
+		# Airborne foe: knocked down a little and webbed.
+		"down": {"dmg": 4, "base": 4.0, "growth": 0.08, "spike": true, "root": 0.5, "web": 1.0, "t": [0.12, 0.05, 0.26],
+			"silk": true,
+			"proj": {"shape": "shot", "speed": 16.0, "grav": 22.0, "life": 0.9, "radius": 0.8, "silk": true, "net": true,
+				"color": "#dff7f2"}},
+		# WHIP KICK: a wide spinning roundhouse that sends them toward the drag side.
+		"left": {"dmg": 6, "base": 6.5, "growth": 0.145, "kv": {"r": -1.0, "u": 0.35}, "t": [0.06, 0.08, 0.20],
+			"reach": 2.6, "cone": 70.0, "silk": true},
+		"right": {"dmg": 6, "base": 6.5, "growth": 0.145, "kv": {"r": 1.0, "u": 0.35}, "t": [0.06, 0.08, 0.20],
+			"reach": 2.6, "cone": 70.0, "silk": true},
+	},
+	"normalAir": {
+		# CORKSCREW KICK: a spinning kick all around you.
+		"neutral": {"dmg": 5, "base": 5.0, "growth": 0.09, "kv": {"f": 1.0, "u": 0.5}, "t": [0.07, 0.10, 0.16], "shape": "spin",
+			"silk": true},
+		# FLIP KICK: a backflip kick that pops them upward.
+		"up": {"dmg": 6, "base": 6.0, "growth": 0.12, "kv": {"u": 1.0, "f": 0.15}, "t": [0.07, 0.08, 0.18], "shape": "above",
+			"silk": true},
+		# DIVE KICK: dive down and forward (12 m/s ahead, 18 m/s down), kicking whoever you pass: spikes in the air.
+		"down": {"dmg": 8, "base": 5.0, "growth": 0.13, "spike": true, "t": [0.08, 0.28, 0.22], "shape": "body", "silk": true,
+			"dive": {"fwd": 12.0, "down": 18.0}},
+		# SCISSOR KICK: a sideways scissor kick toward the drag side.
+		"left": {"dmg": 5, "base": 5.5, "growth": 0.11, "kv": {"r": -1.0, "u": 0.3}, "t": [0.06, 0.10, 0.18],
+			"reach": 2.6, "cone": 65.0, "silk": true},
+		"right": {"dmg": 5, "base": 5.5, "growth": 0.11, "kv": {"r": 1.0, "u": 0.3}, "t": [0.06, 0.10, 0.18],
+			"reach": 2.6, "cone": 65.0, "silk": true},
+	},
+	"special": {
+		"neutral": REEL_IN,
+		"up": TETHER_ZIP,
+		# TRIPLINE: a silk trap strung on the floor where your crosshair meets it (2-8 m out; level aim = 8 m).
+		# Arms after 0.35 s (visible), lasts 5 s, one at a time. The first grounded foe to step in is ROOTED 0.6 s
+		# and webbed. Fizzles past the edge.
+		"down": {"dmg": 3, "base": 3.0, "growth": 0.0, "root": 0.6, "web": 1.5, "kv": {"u": 1.0}, "t": [0.16, 0.06, 0.30],
+			"silk": true,
+			"proj": {"shape": "trap", "hand": "wand", "min": 2.0, "max": 8.0, "delay": 0.35, "life": 5.0, "radius": 1.0,
+				"max_alive": 1, "color": "#7ff0e0"}},
+		"left": LOOP_SWING_L,
+		"right": LOOP_SWING_R,
+	},
+	"specialAir": {
+		"neutral": REEL_IN,
+		"up": TETHER_ZIP,
+		# SILK DROP: a net flung down and ahead: spikes an airborne foe, roots a grounded one (0.5 s). Webs either way.
+		"down": {"dmg": 6, "base": 5.0, "growth": 0.12, "spike": true, "root": 0.5, "web": 1.0, "t": [0.10, 0.05, 0.22],
+			"silk": true,
+			"proj": {"shape": "shot", "hand": "wand", "aim": "drop", "speed": 14.0, "grav": 20.0, "life": 0.6, "radius": 0.7,
+				"silk": true, "net": true, "color": "#dff7f2"}},
+		"left": LOOP_SWING_L,
+		"right": LOOP_SWING_R,
+	},
+}
+
+# Left hand (silk throws, a guard pose for the kicks) and the right wrist's silk spinner.
+const SPG_REST := {"x": -0.15, "y": 0.2, "z": 0.0, "push": 0.0}
+const SPG_POSES := {
+	"neutral": [{"x": -0.05, "y": 0.1, "z": 0.0, "push": -0.1}, {"x": -0.02, "y": 0.04, "z": 0.0, "push": 0.4}],    # flick
+	"left": [{"x": -0.2, "y": -0.8, "z": -0.4, "push": 0.0}, {"x": -0.2, "y": 0.9, "z": 0.5, "push": 0.05}],      # guard swing
+	"right": [{"x": -0.2, "y": 0.9, "z": 0.5, "push": 0.0}, {"x": -0.2, "y": -0.8, "z": -0.4, "push": 0.05}],
+	"up": [{"x": -0.6, "y": 0.1, "z": 0.0, "push": -0.05}, {"x": 1.0, "y": 0.05, "z": 0.0, "push": 0.15}],
+	"down": [{"x": 0.5, "y": 0.1, "z": 0.0, "push": 0.0}, {"x": -0.5, "y": 0.05, "z": 0.0, "push": 0.14}],
+}
+const SPG_SPINNER_REST := WAND_REST
+const SPG_SPINNER_POSES := WAND_POSES
+# His palette: charcoal suit, teal accents (gloves, wrist spinners, goggles)
+const SPG_SUIT := "#2a2e35"
+const SPG_TEAL := "#22c4b0"

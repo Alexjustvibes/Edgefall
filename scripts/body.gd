@@ -26,6 +26,22 @@ var brace_t := 0.0                  # STONESKIN: half knockback while the Bender
 var ramp := 0                       # RIME DART chain stacks (each makes the next dart faster)
 var ramp_t := 0.0                   # chain window left before the stacks drop
 var slam := false                   # mid QUARRY SLAM dive
+# ---- SPIDER-GUY (see Kit). All zero/false for anyone else, unless a SPIDER-GUY webs them ----
+var web_t := 0.0                    # WEBBED: slowed (speed and acceleration ×0.6) until it wears off
+var light := false                  # SPIDER-GUY himself: a light fighter, takes ×1.08 knockback
+var hunch := false                  # SPIDER-GUY himself: has the HUNCH sense
+var hunch_cd := 0.0                 # s until the HUNCH sidestep is ready again
+var hunch_t := 0.0                  # s the HUNCH tell stays on screen
+var zip_t := 0.0                    # TETHER ZIP: s of reeling left (no gravity)
+var zip_to := Vector3()             # ... where it pulls you (your feet)
+var zip_ledge := false              # ... to a ledge/platform (true) or a free point in the air
+var swing_t := 0.0                  # LOOP SWING: s of swing left (no gravity)
+var swing_len := 0.0
+var swing_h := Vector3()            # ... its horizontal direction
+var swing_air := false              # ... started in the air (dips first) or from the ground
+var cling_t := 0.0                  # clinging to a wall: s left
+var cling_n := Vector3()            # ... the wall's outward normal
+var clings := 0                     # clings used this trip into the air
 
 
 ## Drop every element status (respawn, new match).
@@ -37,3 +53,10 @@ func clear_status() -> void:
 	ramp = 0
 	ramp_t = 0.0
 	slam = false
+	web_t = 0.0
+	hunch_cd = 0.0
+	hunch_t = 0.0
+	zip_t = 0.0
+	swing_t = 0.0
+	cling_t = 0.0
+	clings = 0

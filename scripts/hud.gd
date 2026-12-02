@@ -12,6 +12,7 @@ var compass: Control
 var arrows := {}
 var atk_name: Label
 var float_label: Label
+var hunch_label: Label
 var hurt: ColorRect
 var stocks_label: Label
 var opp_label: Label
@@ -84,6 +85,15 @@ func build(layer: CanvasLayer, tag := "", small := false) -> void:
 	float_label.add_theme_constant_override("shadow_outline_size", 4)
 	float_label.modulate.a = 0.0
 	layer.add_child(float_label)
+
+	hunch_label = label(20, Color("#5ff0dc"), 4)   # SPIDER-GUY's HUNCH tell
+	hunch_label.set_anchors_preset(Control.PRESET_CENTER)
+	hunch_label.size = Vector2(200, 26)
+	hunch_label.position = Vector2(-100, -44)
+	hunch_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hunch_label.text = "!   HUNCH   !"
+	hunch_label.modulate.a = 0.0
+	layer.add_child(hunch_label)
 
 	hurt = ColorRect.new()     # red flash when you get hit
 	hurt.color = Color(0.85, 0.05, 0.05)
@@ -194,6 +204,21 @@ func update(dt: float, player: Node, projectiles: Node, hide_banner := false) ->
 	if pb.root_t > 0.0:
 		parts.append("ROOTED · jump to break")
 		strong = true
+	if pb.web_t > 0.0:
+		parts.append("WEBBED · slowed")
+		strong = true
+	if player.fighter == "spiderguy":
+		if pb.cling_t > 0.0:
+			parts.append("CLINGING · jump to leap off")
+			strong = true
+		if not pb.grounded:
+			parts.append("ZIP %s  SWING %s  CLING %s" % ["○" if pb.used_up else "●", "○" if pb.used_side else "●",
+				"●".repeat(Kit.CLING_MAX - pb.clings) + "○".repeat(pb.clings)])
+		if pb.hunch_cd > 0.0:
+			parts.append("HUNCH %.0fs" % ceilf(pb.hunch_cd))
+	# HUNCH tell: a small teal "! !" just above the crosshair while a hit is about to land (never covers the view)
+	var cue: bool = player.fighter == "spiderguy" and pb.hunch_t > 0.0
+	hunch_label.modulate.a = move_toward(hunch_label.modulate.a, 1.0 if cue else 0.0, dt / (0.04 if cue else 0.2))
 	if player.fighter == "bender":
 		if pb.ramp > 0:
 			parts.append("RIME " + "▮".repeat(pb.ramp) + "▯".repeat(Kit.RAMP_MAX - pb.ramp))

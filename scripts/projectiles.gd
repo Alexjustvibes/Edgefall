@@ -16,6 +16,8 @@ extends Node3D
 ##            stop on the floor (see the Bender section of fighters.gd for its options)
 ##   pillar = a stone pillar erupts where your crosshair meets your floor, after a warning (quarry pillar)
 ##   patch  = an ice patch on the floor; the target standing on it slides and takes more knockback (rime root)
+##   trap   = SPIDER-GUY's TRIPLINE: strung where your crosshair meets the floor, arms after `delay`, and the
+##            first grounded target to stand in it is hit (rooted). "shot" with silk = his silk globs and nets.
 ## Spec extras: hand = "wand" (cast from the right hand), max_alive = how many of this spell may exist
 ## at once (the oldest is removed), kb_travel = knock back along the spell's travel direction,
 ## kb_away = knock back away from the spell's centre, bounces = how many times it rebounds off the
@@ -97,6 +99,14 @@ func cast(owner: Body, yaw: float, pitch: float, target: Body, fighter: String, 
 			var g := _ground_y(spot + Vector3(0, 0.5, 0))
 			s.no_ground = is_nan(g)                   # past the edge: nothing to raise a pillar from
 			s.pos = Vector3(spot.x, owner.pos.y if s.no_ground else g, spot.z)
+		"trap":                                       # SPIDER-GUY's TRIPLINE: strung where your crosshair meets the floor
+			var d2: float = spec.max
+			if look.y < -0.02:
+				d2 = clampf(Tune.EYE * Vector2(look.x, look.z).length() / -look.y, spec.min, spec.max)
+			var at := owner.pos + fwd * d2
+			var g2 := _ground_y(at + Vector3(0, 0.5, 0))
+			s.no_ground = is_nan(g2)                  # past the edge: nothing to string it on
+			s.pos = Vector3(at.x, owner.pos.y if s.no_ground else g2, at.z)
 		"stream", "orb", "homing":
 			s.vel = look * spec.speed
 			s.pos += look * spec.get("lead", 0.0)        # appear a little way out, not in your face
@@ -192,7 +202,7 @@ func tick(dt: float) -> void:
 		if s.shape == "patch":
 			_tick_patch(s, i)
 			continue
-		if s.shape == "pillar" and s.get("no_ground", false):
+		if (s.shape == "pillar" or s.shape == "trap") and s.get("no_ground", false):
 			if s.node:                                 # nothing under the spot: it fizzles
 				s.node.queue_free()
 			live.remove_at(i)
@@ -257,6 +267,8 @@ func tick(dt: float) -> void:
 			else:
 				kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter)
 				dealt = float(m.dmg)
+				if m.has("yank"):                       # SPIDER-GUY's REEL-IN: pulled in toward him
+					kb = Kit.yank(tgt, s.owner.pos, m.yank)
 			hit.emit(kb, Combat.is_special(s.kind), dealt, Combat.move_name(s.kind, s.dir, s.fighter))
 			struck.emit(tgt, kb, Combat.is_special(s.kind), dealt)
 			if s.shape != "icicles" and s.shape != "burst" and s.shape != "pillar":
@@ -363,6 +375,9 @@ func _touches(s: Dictionary, tgt: Body) -> bool:
 	if tgt == null or tgt.invuln > 0.0:
 		return false
 	var p: Vector3 = s.pos
+	if s.shape == "trap":                              # a tripline: someone standing on it
+		return tgt.grounded and absf(tgt.pos.y - p.y) < 0.3 \
+			and Vector2(tgt.pos.x - p.x, tgt.pos.z - p.z).length() <= s.r + BODY_R
 	if s.shape == "icicles" or s.shape == "pillar":   # a column: radius around the spot, up to its height
 		var hd := Vector2(tgt.pos.x - p.x, tgt.pos.z - p.z).length()
 		return hd <= s.r + BODY_R and tgt.pos.y > p.y - Tune.HEIGHT and tgt.pos.y < p.y + s.spec.height
@@ -509,6 +524,47 @@ func _make_visual(s: Dictionary) -> Node3D:
 			mark.mesh = mm
 			mark.material_override = _glow_mat(color, 0.6)
 			root.add_child(mark)
+		"trap":                                         # SPIDER-GUY's tripline: a faint ring + crossed silk strands
+			var ring := MeshInstance3D.new()
+			ring.name = "Ring"
+			var rm2 := TorusMesh.new()
+			rm2.inner_radius = s.r - 0.06
+			rm2.outer_radius = s.r
+			ring.mesh = rm2
+			ring.material_override = _glow_mat(color, 0.6)
+			ring.position.y = 0.03
+			root.add_child(ring)
+			for k in 3:
+				var strand := MeshInstance3D.new()
+				var bm2 := BoxMesh.new()
+				bm2.size = Vector3(s.r * 2.0, 0.015, 0.03)
+				strand.mesh = bm2
+				strand.material_override = _glow_mat("#e8fff9", 0.55, false)
+				strand.position.y = 0.04
+				strand.rotation.y = k * PI / 3.0
+				root.add_child(strand)
+		"shot" when s.spec.get("silk", false):          # SPIDER-GUY's silk: a pale glob, or a flat spread net
+			var glob := MeshInstance3D.new()
+			var gm := SphereMesh.new()
+			gm.radius = s.r * (0.9 if s.spec.get("net", false) else 0.6)
+			gm.height = gm.radius * (0.5 if s.spec.get("net", false) else 2.0)
+			gm.radial_segments = 8
+			gm.rings = 4
+			glob.mesh = gm
+			glob.material_override = _glow_mat(color, 0.8, false)
+			root.add_child(glob)
+			if s.spec.get("tether", false):              # REEL-IN: a line back to the hand that threw it
+				var line := MeshInstance3D.new()
+				line.name = "Line"
+				var lm := CylinderMesh.new()
+				lm.top_radius = 0.012
+				lm.bottom_radius = 0.012
+				lm.height = 1.0
+				lm.radial_segments = 6
+				line.mesh = lm
+				line.material_override = _glow_mat("#e8fff9", 0.8, false)
+				line.top_level = true
+				root.add_child(line)
 		"shot":
 			if s.spec.get("rock", false):               # stone: a solid, rough lump (lit, not glowing)
 				var rock := MeshInstance3D.new()
@@ -668,10 +724,23 @@ func _update_visual(s: Dictionary) -> void:
 			(n.get_node("Mark") as Node3D).visible = age < 0.05
 		"patch":                                   # melts away in its last half-second
 			n.scale = Vector3.ONE * clampf((s.life - s.t) / 0.5, 0.05, 1.0)
+		"trap":                                    # armed: brighter; fades in its last half-second
+			var armed: bool = s.t >= s.delay
+			n.scale = Vector3.ONE * (1.0 if armed else 0.6 + 0.4 * s.t / maxf(0.01, s.delay)) \
+				* clampf((s.life + s.delay - s.t) / 0.5, 0.05, 1.0)
 		"stream", "homing", "shot":                # point along the way it's flying
 			if s.vel.length() > 0.01:
 				n.look_at(s.pos + s.vel, Vector3.UP if absf(s.vel.normalized().y) < 0.99 else Vector3.FORWARD)
 			n.scale = Vector3.ONE * clampf(age / 0.06, 0.3, 1.0)
+			if n.has_node("Line"):                 # REEL-IN's line: from the thrower's wrist to the glob
+				var line: MeshInstance3D = n.get_node("Line")
+				var from: Vector3 = s.owner.pos + Vector3(0, Tune.EYE - 0.25, 0)
+				var d: Vector3 = s.pos - from
+				line.visible = d.length() > 0.1
+				if line.visible:
+					line.global_transform = Transform3D(Basis.looking_at(d.normalized(),
+						Vector3.UP if absf(d.normalized().y) < 0.99 else Vector3.FORWARD) * Basis(Vector3.RIGHT, PI / 2) \
+						* Basis.from_scale(Vector3(1, d.length(), 1)), from + d * 0.5)
 		"orb":                                     # crackle: jittery size, fades in its last half-second
 			n.scale = Vector3.ONE * (0.9 + randf() * 0.25) * clampf((s.life - age) / 0.5, 0.2, 1.0) \
 				* clampf(age / 0.25, 0.15, 1.0)            # grows in as it forms
