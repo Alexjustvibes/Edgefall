@@ -51,10 +51,25 @@ func _rebuild() -> void:
 		c.free()
 	_fighter = player.fighter
 	var wizard := _fighter == "wizard"
-	_body_mat = _mat("#5a3f9e" if wizard else "#d9534f", 0.8)
+	var bender := _fighter == "bender"
+	_body_mat = _mat("#5a3f9e" if wizard else ("#2c5f66" if bender else "#d9534f"), 0.8)
 	_body_mat.emission_enabled = true
 	_body_mat.emission = Color.BLACK
-	if wizard:                                       # a robe: wider at the hem
+	if bender:                                       # a slate-teal robe, a pale sash, four element orbs circling the head
+		_mesh(self, _cyl(0.34, 0.45, 1.8), _body_mat, Vector3(0, 0.9, 0))
+		_mesh(self, _cyl(0.36, 0.37, 0.14), _mat("#d9cfb8", 0.95), Vector3(0, 1.05, 0))
+		var k := 0
+		for e: String in ["stone", "rime", "cinder", "gust"]:
+			var orb := SphereMesh.new()
+			orb.radius = 0.09
+			orb.height = 0.18
+			var om := _mat(Fighters.ELEM_COLOR[e], 0.4)
+			om.emission_enabled = true
+			om.emission = Color(Fighters.ELEM_COLOR[e]) * 0.6
+			var a := k * TAU / 4.0
+			_mesh(self, orb, om, Vector3(cos(a) * 0.5, 2.35, sin(a) * 0.5))
+			k += 1
+	elif wizard:                                     # a robe: wider at the hem
 		_mesh(self, _cyl(0.33, 0.48, 1.8), _body_mat, Vector3(0, 0.9, 0))
 	else:
 		_mesh(self, _cyl(0.4, 0.4, 1.8), _body_mat, Vector3(0, 0.9, 0))
@@ -74,7 +89,12 @@ func _rebuild() -> void:
 	_glow = _mat("#a8dcff" if wizard else "#9aa3b0", 0.4, 0.0 if wizard else 0.5)
 	_glow.emission_enabled = true
 	_glow.emission = Color.BLACK
-	if wizard:                                       # a wand with a glowing tip
+	if bender:                                       # an open hand with a glowing orb over it
+		var focus := SphereMesh.new()
+		focus.radius = 0.11
+		focus.height = 0.22
+		_mesh(_pivot, focus, _glow, Vector3(0, 0, -0.45))
+	elif wizard:                                     # a wand with a glowing tip
 		_mesh(_pivot, _cyl(0.015, 0.025, 0.7), _mat("#4a3322", 0.6), Vector3(0, 0, -0.35), Vector3(PI / 2, 0, 0))
 		var tip := SphereMesh.new()
 		tip.radius = 0.06

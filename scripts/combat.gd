@@ -45,10 +45,14 @@ static func move_kind(base: String, grounded: bool) -> String:
 ## ---------- per-fighter lookups (fighter "hammer" = the original tables, untouched) ----------
 
 static func attacks(fighter: String) -> Dictionary:
+	if fighter == "bender":
+		return Fighters.BEN_ATTACKS
 	return Fighters.WIZ_ATTACKS if fighter == "wizard" else ATTACKS
 
 
 static func move(fighter: String, kind: String, dir: String) -> Dictionary:
+	if fighter == "bender":
+		return Fighters.BEN_MOVES[kind][dir]
 	return (Fighters.WIZ_MOVES if fighter == "wizard" else MOVES)[kind][dir]
 
 
@@ -148,10 +152,17 @@ static func knock_dir(kind: String, dir: String, target: Body, yaw: float, fight
 
 
 ## Land a hit: add damage, launch, stun. Returns the launch speed.
-static func apply_hit(target: Body, kind: String, dir: String, yaw: float, fighter := "hammer") -> float:
+## `bonus` = extra % (only the Bender's slung stones use it).
+static func apply_hit(target: Body, kind: String, dir: String, yaw: float, fighter := "hammer", bonus := 0.0) -> float:
 	var m: Dictionary = move(fighter, kind, dir)
+	if m.has("elem"):                                  # the Bender's moves follow their element's rules (Kit)
+		return Kit.elem_hit(target, m, kind, dir, yaw, fighter, bonus)
 	target.damage = minf(999.0, target.damage + m.dmg)
 	var speed: float = m.base + m.growth * target.damage
+	if target.iced_t > 0.0 or target.brace_t > 0.0:   # on a Bender's ice patch, or braced in STONESKIN
+		speed *= Kit.kb_scale(target)
+	target.root_t = 0.0                                # any hit breaks a root
+	target.slam = false
 	target.vel = knock_dir(kind, dir, target, yaw, fighter) * speed
 	if target.vel.y > 0.0:
 		target.grounded = false
@@ -175,6 +186,7 @@ static func in_reach(att: Body, yaw: float, pitch: float, tgt: Body, kind: Strin
 	if shape == "below": return hd < 1.9 and dy > -2.8 and dy < 0.8      # stomps and dives hit what's under you
 	if shape == "above": return hd < 1.9 and dy > -0.4 and dy < 2.9      # flips and updrafts hit what's above you
 	if shape == "spin": return hd < 2.3 and absf(dy) < 2.2               # spins hit all the way around
+	if shape == "body": return hd < 1.5 and absf(dy) < 1.9               # dashes hit whoever you pass through
 	var eye := att.pos + Vector3(0, Tune.EYE, 0)
 	var to := tgt.pos + Vector3(0, 1.3, 0) - eye
 	if to.length() > m.get("reach", 2.8):

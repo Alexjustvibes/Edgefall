@@ -187,4 +187,19 @@ func update(dt: float, player: Node, projectiles: Node, hide_banner := false) ->
 	if show:
 		var n := ceili(pb.float_left / Tune.FLOAT_TIME * 10.0)
 		float_label.text = "FLOAT  " + "▮".repeat(n) + "▯".repeat(10 - n)
-	float_label.modulate.a = move_toward(float_label.modulate.a, (0.9 if pb.floating else 0.5) if show else 0.0, dt / 0.15)
+	var strong: bool = pb.floating
+	# The Bender: RIME ▮▮▯ while a dart chain is going, and which recoveries are left in the air.
+	# Anyone: ROOTED (a Bender's root) with how to break it.
+	var parts: Array = []
+	if pb.root_t > 0.0:
+		parts.append("ROOTED · jump to break")
+		strong = true
+	if player.fighter == "bender":
+		if pb.ramp > 0:
+			parts.append("RIME " + "▮".repeat(pb.ramp) + "▯".repeat(Kit.RAMP_MAX - pb.ramp))
+		if not pb.grounded:
+			parts.append("HOP %s  DASH %s" % ["○" if pb.used_up else "●", "○" if pb.used_side else "●"])
+	if not parts.is_empty():
+		show = true
+		float_label.text = "   ".join(parts)
+	float_label.modulate.a = move_toward(float_label.modulate.a, (0.9 if strong else 0.5) if show else 0.0, dt / 0.15)

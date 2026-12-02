@@ -274,3 +274,42 @@ To test the Wizard with a friend on one TV: **2 PLAYERS · split screen**. P1 pl
 **VS BOT regression:** match flow, controller (13/13), movement parity, the hammer fight (still identical to the browser), spells, float, grab, wand, the same balance numbers, menus and boot (0 errors) all pass. The `.exe` was rebuilt. See `screenshot_split_screen.png`.
 
 **Real-hardware playtest (2026-11-27 19:15 PST):** played split screen on the TV with a friend (keyboard + mouse vs controller). Verdict: *works great*.
+
+---
+
+## Bonus: The Bender, a Third Fighter 🪨❄️🔥🌬️🤖
+**2026-12-01**
+
+A third fighter from my own elemental arena-brawler design doc: **The Bender**. One fighter, four elements (**stone, rime, cinder, gust**), and the drag picks the curve: tap = straight shot, ↑ = upcurve, ↓ = downcurve, ← → = sidecurve. Same controls as everyone else, no new buttons. The full moveset is in `design/BENDER.md`.
+
+**What makes him different:**
+- **Element rules instead of raw stats.** Cinder hits **scorch** you, and the next cinder hit **sears** for +3%. Rime chains **ramp** (each RIME DART comes out 10% faster, up to 3 stacks). Gust hits airborne foes 30% harder. Bracing for a stone special is **STONESKIN** (half knockback taken).
+- **Roots, the only "stun", and a soft one.** The stone and rime downcurves root a grounded foe for 0.5–0.6 s. You can still attack, and jumping or getting hit breaks it. RIME ROOT also leaves a 3 s **ice patch**: you slide on it and take +20% knockback. QUARRY PILLAR erupts where his crosshair meets the floor after a visible warning, so a rooted foe is the setup.
+- **Combo with yourself:** a GUST PALM right after a QUARRY SHOT *slings* the stone along your aim (13 → 28 m/s, +3%).
+- **Recovery:** EMBER DASH (slanted 35° forward so it works while you face the stage) + double jump + GALE HOP (a 6.6 m high jump; from the ground it also blasts close foes away).
+- **Looks:** a slate-teal robe, wrapped forearms, and four element orbs over the right hand. The orb for the move you're making lights up. Simple shapes only.
+
+**Built along the way:** `kit.gd` (element rules and movement specials), three new projectile shapes (curving **shot**, **pillar**, ice **patch**), and **kit mode for the bot**. The bot can now play the Bender *or the Wizard* (`--bot-fighter bender` to try it), so the balance sim can run real bot-vs-bot matches. The hammer bot is untouched.
+
+**A design fix the test caught:** EMBER DASH first went straight sideways. It passed my "dash home" test only because the test turned sideways first. A human recovering *faces the stage*, so a pure side dash takes them along the edge, not home. Now it slants forward.
+
+**A sim finding (bot, not fighter):** the Bender-bot kept dying out the bottom. The trace showed it spent its dash early, hopped, and clipped the stage wall 0.4 m under the lip. It now saves the dash for the last stretch. The same trace showed he survived to ~165% while the Wizard died at ~130%: he wasn't fragile, he just couldn't finish. **Tune:** QUARRY SHOT knockback growth 0.15 → 0.17, CINDER CURVE 8 → 9% (growth 0.12 → 0.13).
+
+**Balance (same 8 seeds):**
+| | vs the bot | avg match | hits taken / match |
+|---|---|---|---|
+| Hammer | 8/8 | 61 s | 3 |
+| Wizard | 8/8 | 68 s | 0 |
+| Bender | 8/8 | 103 s | 3 |
+
+| Head-to-head (bot.gd on both sides, 16 matches) | Wins | Avg match | Stocks left |
+|---|---|---|---|
+| Bender vs Hammer | 16/16 | 128 s | 2.0 vs 0.0 |
+| Bender vs Wizard | 6/16 | 159 s | 0.5 vs 0.7 |
+| Wizard vs Hammer *(control)* | 16/16 | 94 s | 2.4 vs 0.0 |
+
+The control row matters: the prototype hammer-bot loses to *any* zoner-bot, so "Bender beats Hammer 16/16" is the hammer bot's brain, not the hammer. Bender vs Wizard is the real comparison: close matches, the Wizard slightly ahead. He's competitive, not dominant. **The real verdict is the human playtest.**
+
+**Tests:** new `tests/bender_test.gd` (**46/46**): every move's hit, damage and direction, roots and what breaks them, every element interaction, and recovery from 6, 9 and 12 m out. **Hammer and Wizard are byte-identical:** the HAMMER and WIZARD balance lines, movement parity, the seeded browser fight, aim, spells, float, wand, grab, Wizard melee, match flow and boot (0 errors) all match the pre-change run. `versus_test` now presses the D-pad a full lap of the 3-fighter roster (it used to press twice to wrap back to the hammer). A few real-input lines in `pad_test`/`versus_test` (a stick flick read against frame timing, all on the hammer) give different results on repeated runs of the same code headless. The baseline run itself showed "JAB 3%" where this log's split-screen entry recorded "RIGHT SWEEP 7%".
+
+**Next:** 🧑 pick The Bender and judge the curves, the root and the recovery.

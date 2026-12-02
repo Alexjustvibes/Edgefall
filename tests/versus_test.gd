@@ -48,9 +48,9 @@ func _initialize() -> void:
 	log.append("split screen built: two halves %s · main screen 3D off %s · bot hidden %s" % [p1.view_cam != null and p2.view_cam != null, main.get_viewport().disable_3d, not main.bot.visible])
 	# fighter picks: keyboard → P1, D-pad → P2
 	key(KEY_D, true); key(KEY_D, false)
-	button(JOY_BUTTON_DPAD_RIGHT, true); button(JOY_BUTTON_DPAD_RIGHT, false)
-	button(JOY_BUTTON_DPAD_RIGHT, true); button(JOY_BUTTON_DPAD_RIGHT, false)
-	log.append("picks: D on keyboard → P1 %s · D-pad right twice on the controller → P2 %s" % [p1.fighter, p2.fighter])
+	for k in Fighters.ORDER.size():          # a full lap of the roster brings P2 back to the hammer
+		button(JOY_BUTTON_DPAD_RIGHT, true); button(JOY_BUTTON_DPAD_RIGHT, false)
+	log.append("picks: D on keyboard → P1 %s · D-pad right a full lap (%d) on the controller → P2 %s" % [p1.fighter, Fighters.ORDER.size(), p2.fighter])
 	# P2 starts the match with A
 	button(JOY_BUTTON_A, true); button(JOY_BUTTON_A, false)
 	await frames(1)

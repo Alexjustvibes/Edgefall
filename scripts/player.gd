@@ -73,24 +73,28 @@ func set_fighter(f: String) -> void:
 	_show_tool("dagger")
 	_apply_pose(_rest(false), false)
 	if rig.wand_pivot:
-		_apply_pose(Fighters.WAND_REST, true)
+		_apply_pose(_rest(true), true)
 
 
 func _rest(wand: bool) -> Dictionary:
+	if fighter == "bender":
+		return Fighters.BEN_FOCUS_REST if wand else Fighters.BEN_REST
 	if fighter == "wizard":
 		return Fighters.WAND_REST if wand else Fighters.WIZ_REST
 	return Combat.REST
 
 
 func _poses(wand: bool) -> Dictionary:
+	if fighter == "bender":
+		return Fighters.BEN_FOCUS_POSES if wand else Fighters.BEN_POSES
 	if fighter == "wizard":
 		return Fighters.WAND_POSES if wand else Fighters.WIZ_POSES
 	return Combat.POSES
 
 
-## Wizard specials are cast with the wand (right hand); everything else uses the main hand.
+## Wizard specials are cast with the wand (right hand), the Bender's with his focus hand; the rest use the main hand.
 func _uses_wand(kind: String) -> bool:
-	return fighter == "wizard" and Combat.is_special(kind)
+	return (fighter == "wizard" or fighter == "bender") and Combat.is_special(kind)
 
 
 func _show_tool(tool: String) -> void:
@@ -248,6 +252,8 @@ func release_aim() -> Dictionary:
 	swing.kind = kind
 	swing.dir = aim.dir
 	swing.hit_done = false
+	if fighter == "bender":
+		swing.ramp = b.ramp                   # RIME DART: this shot's timing uses the chain so far
 	name_hold = 0.45
 	swung.emit(Combat.is_special(kind))
 	_show_tool(Combat.move(fighter, kind, aim.dir).get("tool", "dagger"))
@@ -267,7 +273,8 @@ func update_swing(dt: float) -> void:
 		_glow(Color("#401800") if aim.active and aim.kind == "special" else Color.BLACK, aim_wand)
 		return
 	var wand := _uses_wand(swing.kind)
-	var A := Combat.timing(fighter, swing.kind, swing.dir)
+	var A := Combat.timing(fighter, swing.kind, swing.dir) if fighter != "bender" \
+		else Kit.timing(fighter, swing.kind, swing.dir, swing.get("ramp", 0))
 	var m := Combat.move(fighter, swing.kind, swing.dir)
 	var rest := _rest(wand)
 	var wind: Dictionary = _poses(wand)[swing.dir][0]
@@ -281,6 +288,9 @@ func update_swing(dt: float) -> void:
 			Combat.windup_fx(b, swing.kind, swing.dir)
 		elif m.has("blast") and not b.used_up:              # BLAST-OFF: hang in the air while it charges
 			b.vel.y = maxf(b.vel.y, -1.5)
+		elif fighter == "bender":
+			Kit.windup_fx(b, m)                              # STONESKIN brace, hang before a hop/dash/slam
+			_elem_glow(m.get("elem", ""), 0.5)
 		if swing.t >= A.windup:
 			swing.phase = "active"
 			swing.t = 0.0
@@ -301,11 +311,17 @@ func update_swing(dt: float) -> void:
 				b.vel += Combat.fwd_of(yaw) * fx.get("fwd", 0.0)
 				b.vel.y = maxf(b.vel.y, fx.get("up", b.vel.y))
 				b.hover_t = maxf(b.hover_t, fx.get("hover", 0.0))
+			if fighter == "bender":                               # hops, dashes, the slam, the ramp, gust slings
+				Kit.active_fx(b, m, yaw, pitch, projectiles, opponent, fighter, swing.dir)
 	elif swing.phase == "active":
 		_apply_pose(Combat.lerp_pose(wind, end, Combat.ease_out(minf(1.0, swing.t / A.active))), wand)
 		_glow(hot, wand)
 		# where you're aiming (yaw/pitch), not the shaken camera; "todo" moves don't hit yet
-		if opponent and not swing.hit_done and not m.has("todo") and not m.has("proj") and Combat.in_reach(b, yaw, pitch, opponent, swing.kind, swing.dir, fighter):
+		if fighter == "bender":
+			Kit.active_tick(b, m)
+			_elem_glow(m.get("elem", ""), 1.0)
+		if opponent and not swing.hit_done and not m.has("todo") and not m.has("proj") and not m.has("nohit") \
+				and Combat.in_reach(b, yaw, pitch, opponent, swing.kind, swing.dir, fighter):
 			swing.hit_done = true
 			var kb := Combat.apply_hit(opponent, swing.kind, swing.dir, yaw, fighter)
 			hit_landed.emit(kb, special, Combat.move_name(swing.kind, swing.dir, fighter))
@@ -319,6 +335,7 @@ func update_swing(dt: float) -> void:
 			swing.phase = "idle"
 			swing.t = 0.0
 			_show_tool("dagger")
+			_elem_glow("", 0.0)
 
 
 func _apply_pose(p: Dictionary, wand := false) -> void:
@@ -415,19 +432,30 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 		wish += fwd * mv.y + right * mv.x
 	b.hitstun = maxf(0.0, b.hitstun - dt)
 	b.invuln = maxf(0.0, b.invuln - dt)
+	Kit.tick_status(b, dt)                  # the Bender's element effects wear off (no-op if never touched)
 	if b.hitstun > 0.0:
 		wish = Vector3()   # stunned: no control while you're sent flying
+	if b.root_t > 0.0:                      # ROOTED: no walking; jumping (or leaving the ground) breaks it
+		if b.grounded:
+			wish = Vector3()
+		else:
+			b.root_t = 0.0
 	if wish.length_squared() > 0.0:
 		wish = wish.normalized()
 	var st: Dictionary = Fighters.STATS.get(fighter, {})
 	var max_speed: float = st.get("sprint", Tune.SPRINT_SPEED) if inp.get("sprint", false) else st.get("walk", Tune.WALK_SPEED)
 
-	var accel := Tune.GROUND_ACCEL if b.grounded else Tune.AIR_ACCEL
+	var accel: float = Tune.GROUND_ACCEL if b.grounded else st.get("air_accel", Tune.AIR_ACCEL)
+	if b.iced_t > 0.0 and b.grounded:
+		accel *= Kit.ICE_ACCEL                 # on ice: hard to change direction
 	var hv := Vector3(b.vel.x, 0, b.vel.z)
 	var speed_before := hv.length()
 	hv += wish * accel * dt
 	if b.grounded and wish.length_squared() == 0.0:
-		hv *= maxf(0.0, 1.0 - (5.0 if b.hitstun > 0.0 else Tune.FRICTION) * dt)
+		var fr := 5.0 if b.hitstun > 0.0 else Tune.FRICTION
+		if b.iced_t > 0.0:
+			fr *= Kit.ICE_FRICTION              # ... and you slide
+		hv *= maxf(0.0, 1.0 - fr * dt)
 	if b.grounded and b.hitstun > 0.0:
 		pass   # sliding from a hit: knockback carries, friction does the rest
 	elif b.grounded:
@@ -439,6 +467,8 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 		var cap := maxf(max_speed, speed_before - 4.0 * dt)
 		if hv.length() > cap:
 			hv = hv.normalized() * cap
+	if b.root_t > 0.0 and b.grounded:
+		hv = Vector3()
 	b.vel.x = hv.x
 	b.vel.z = hv.z
 	if b.blast_t > 0.0:                                  # mid BLAST-OFF: a missile, gravity waits
@@ -448,6 +478,10 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 	if fighter == "wizard":
 		_float(dt, inp.get("hold_jump", false))
 	Phys.move(b, dt, platforms)
+	if b.slam:                                         # QUARRY SLAM: spike whoever you drop on, or shockwave the floor
+		var kb := Kit.slam_step(b, yaw, opponent, projectiles, fighter)
+		if kb >= 0.0:
+			hit_landed.emit(kb, true, Combat.move_name("specialAir", "down", fighter))
 	if Phys.out_of_bounds(b):
 		respawn(true)
 
@@ -482,10 +516,19 @@ func respawn(lost_stock: bool) -> void:
 	b.float_left = Tune.FLOAT_TIME
 	b.hover_t = 0.0
 	b.blast_t = 0.0
+	b.clear_status()
 	b.invuln = 1.5 if lost_stock else 0.0   # brief safety after a ring-out
 	_prev_pos = b.pos   # no camera streak across the map
 	if lost_stock:
 		rang_out.emit()
+
+
+## The Bender's element orbs: the one for the move being made lights up.
+func _elem_glow(elem: String, k: float) -> void:
+	var orbs: Dictionary = rig.get("orbs", {})
+	for e: String in orbs:
+		var mat: StandardMaterial3D = orbs[e]
+		mat.emission = Color(Fighters.ELEM_COLOR[e]) * (k * 1.6 if e == elem else 0.25)
 
 
 func _glow(c: Color, wand := false) -> void:

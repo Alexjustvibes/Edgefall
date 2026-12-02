@@ -12,9 +12,14 @@ extends Node3D
 ##   homing = steers toward the target at a limited turn rate (magic missile)
 ##   grab   = marks the stage under the target; after a delay a hand erupts there and reaches up;
 ##            a fighter still over the mark is HELD (grasping hand)
+##   shot   = the Bender's element shots: fly along your aim and can curve up, down (lobbed) or sideways;
+##            stop on the floor (see the Bender section of fighters.gd for its options)
+##   pillar = a stone pillar erupts where your crosshair meets your floor, after a warning (quarry pillar)
+##   patch  = an ice patch on the floor; the target standing on it slides and takes more knockback (rime root)
 ## Spec extras: hand = "wand" (cast from the right hand), max_alive = how many of this spell may exist
 ## at once (the oldest is removed), kb_travel = knock back along the spell's travel direction,
-## bounces = how many times it rebounds off the ground before the next touch ends it.
+## kb_away = knock back away from the spell's centre, bounces = how many times it rebounds off the
+## ground before the next touch ends it.
 
 signal hit(kb: float, special: bool, dmg: float, move_name: String)
 signal grabbed(target: Body)
@@ -81,6 +86,17 @@ func cast(owner: Body, yaw: float, pitch: float, target: Body, fighter: String, 
 				s.pos = owner.pos + Vector3(0, spec.up, 0) + fwd * spec.get("ahead", 0.0)
 		"icicles":
 			s.pos = owner.pos + fwd * spec.ahead      # on the ground in front of you
+		"shot":
+			_cast_shots(s, m, owner, look, fwd, right, dir)
+			return
+		"pillar":                                     # where your crosshair meets your floor (level aim = max range)
+			var d: float = spec.max
+			if look.y < -0.02:
+				d = clampf(Tune.EYE * Vector2(look.x, look.z).length() / -look.y, spec.min, spec.max)
+			var spot := owner.pos + fwd * d
+			var g := _ground_y(spot + Vector3(0, 0.5, 0))
+			s.no_ground = is_nan(g)                   # past the edge: nothing to raise a pillar from
+			s.pos = Vector3(spot.x, owner.pos.y if s.no_ground else g, spot.z)
 		"stream", "orb", "homing":
 			s.vel = look * spec.speed
 			s.pos += look * spec.get("lead", 0.0)        # appear a little way out, not in your face
@@ -89,12 +105,97 @@ func cast(owner: Body, yaw: float, pitch: float, target: Body, fighter: String, 
 	live.append(s)
 
 
+## The Bender's element shots: along your aim (or dropped ahead), optionally lobbed, curving up,
+## curving to one side (leaves `swing`° to the far side and bends back across your aim `cross` m out),
+## or fanned (`count` shots `spread`° apart). RIME DART flies faster with each ramp stack.
+func _cast_shots(base: Dictionary, m: Dictionary, owner: Body, look: Vector3, fwd: Vector3, right: Vector3, dir: String) -> void:
+	var spec: Dictionary = m.proj
+	var aimv := look
+	if spec.get("aim", "") == "drop":
+		aimv = (fwd * 0.35 + Vector3.DOWN).normalized()
+	var speed: float = spec.speed
+	if m.get("ramp", false):
+		speed *= 1.0 + Kit.RAMP_SPEED * owner.ramp
+	var sgn := -1.0 if dir == "left" else 1.0
+	var swing := deg_to_rad(spec.get("swing", 0.0))
+	var side_acc := 0.0
+	if swing > 0.0:
+		var t_cross: float = spec.cross / (speed * cos(swing))
+		side_acc = 2.0 * speed * sin(swing) / t_cross
+	var n: int = spec.get("count", 1)
+	for k in n:
+		var v := aimv.rotated(Vector3.UP, sgn * swing)
+		if n > 1:
+			v = v.rotated(Vector3.UP, deg_to_rad(spec.spread) * (k - (n - 1) / 2.0))
+		var s := base.duplicate()
+		s.vel = v * speed + Vector3.UP * spec.get("loft", 0.0)
+		s.acc = Vector3(0, spec.get("curve_up", 0.0) - spec.get("grav", 0.0), 0) + right * sgn * side_acc
+		s.pos = (base.pos as Vector3) + v * spec.get("lead", 0.0)
+		s.base = s.pos
+		s.node = _make_visual(s)
+		live.append(s)
+
+
+## An ice patch on the floor at `at`, left by a RIME ROOT (each Bender keeps at most 2).
+func _spawn_patch(from: Dictionary, at: Vector3) -> void:
+	var ps: Dictionary = from.spec.patch
+	var mine := live.filter(func(o: Dictionary) -> bool: return o.owner == from.owner and o.shape == "patch")
+	while mine.size() >= 2:
+		var old: Dictionary = mine.pop_front()
+		if old.node:
+			old.node.queue_free()
+		live.erase(old)
+	var s := {"spec": ps, "shape": "patch", "owner": from.owner, "target": from.target, "fighter": from.fighter,
+		"kind": from.kind, "dir": from.dir, "yaw": from.yaw, "t": 0.0, "life": ps.life, "delay": 0.0,
+		"r": ps.radius, "pos": at, "base": at, "vel": Vector3(), "node": null, "side": Vector3()}
+	s.node = _make_visual(s)
+	live.append(s)
+
+
+## The patch ices whoever it's aimed at while they stand on it.
+func _tick_patch(s: Dictionary, i: int) -> void:
+	var tgt: Body = s.target
+	if tgt and tgt.grounded and absf(tgt.pos.y - s.pos.y) < 0.3 \
+			and Vector2(tgt.pos.x - s.pos.x, tgt.pos.z - s.pos.z).length() <= s.r:
+		tgt.iced_t = maxf(tgt.iced_t, 0.15)
+	_update_visual(s)
+	if s.t >= s.life:
+		if s.node:
+			s.node.queue_free()
+		live.remove_at(i)
+
+
+## A gust (the Bender's wind melee) catches his own QUARRY SHOTs out in front of him and slings them
+## along his aim: faster, flatter, and +3% on the hit.
+func gust(owner: Body, yaw: float, pitch: float) -> void:
+	var eye := owner.pos + Vector3(0, Tune.EYE, 0)
+	var look := Basis.from_euler(Vector3(pitch, yaw, 0)) * Vector3(0, 0, -1)
+	for s in live:
+		if s.owner != owner or not s.spec.get("sling", false) or s.get("spent", false):
+			continue
+		var to: Vector3 = s.pos - eye
+		if to.length() > Kit.SLING_REACH or to.normalized().dot(look) < cos(deg_to_rad(Kit.SLING_CONE)):
+			continue
+		s.vel = look * Kit.SLING_SPEED
+		s.acc = Vector3()
+		s.slung = true
+		s.life = (s.t - s.delay) + Kit.SLING_LIFE
+
+
 func tick(dt: float) -> void:
 	for i in range(live.size() - 1, -1, -1):
 		var s: Dictionary = live[i]
 		s.t += dt
 		if s.shape == "grab":
 			_tick_grab(s, i)
+			continue
+		if s.shape == "patch":
+			_tick_patch(s, i)
+			continue
+		if s.shape == "pillar" and s.get("no_ground", false):
+			if s.node:                                 # nothing under the spot: it fizzles
+				s.node.queue_free()
+			live.remove_at(i)
 			continue
 		if s.t < s.delay:
 			_update_visual(s)
@@ -127,19 +228,43 @@ func tick(dt: float) -> void:
 		elif s.shape == "wave":
 			s.base += s.vel * dt                    # the wave ripples side to side as it travels
 			s.pos = s.base + s.side * sin(age * 22.0) * s.spec.wobble
-		var done: bool = age >= s.life or _in_solid(s.pos) and s.shape != "icicles"
+		var landed := false
+		if s.shape == "shot":                       # element shots curve (acc), and stop on any floor
+			var before_shot: Vector3 = s.pos
+			s.vel += s.acc * dt
+			s.pos += s.vel * dt
+			var floor_y := _ground_under(before_shot, s.pos)
+			if not is_nan(floor_y):
+				s.pos.y = floor_y
+				landed = true
+		var done: bool = age >= s.life or _in_solid(s.pos) and s.shape != "icicles" and s.shape != "pillar"
 		if not done and not s.get("spent", false) and _touches(s, s.target):
 			s.spent = true
 			var tgt: Body = s.target
 			var kyaw: float = s.yaw
 			if s.spec.get("kb_travel", false) and Vector2(s.vel.x, s.vel.z).length() > 0.01:
 				kyaw = atan2(-s.vel.x, -s.vel.z)        # knocked along the way the spell was flying
-			var kb := Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter)
+			if s.spec.get("kb_away", false) and Vector2(tgt.pos.x - s.pos.x, tgt.pos.z - s.pos.z).length() > 0.01:
+				kyaw = atan2(-(tgt.pos.x - s.pos.x), -(tgt.pos.z - s.pos.z))   # blown away from the centre
+			var kb: float
+			var dealt: float
 			var m := Combat.move(s.fighter, s.kind, s.dir)
-			hit.emit(kb, Combat.is_special(s.kind), float(m.dmg), Combat.move_name(s.kind, s.dir, s.fighter))
-			struck.emit(tgt, kb, Combat.is_special(s.kind), float(m.dmg))
-			if s.shape != "icicles" and s.shape != "burst":
+			if m.has("elem"):                           # the Bender: SEAR / sling bonuses change the damage
+				kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter, Kit.SLING_BONUS if s.get("slung", false) else 0.0)
+				dealt = Kit.last_dealt
+				if s.spec.has("patch") and tgt.grounded:
+					_spawn_patch(s, Vector3(tgt.pos.x, tgt.pos.y, tgt.pos.z))
+			else:
+				kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter)
+				dealt = float(m.dmg)
+			hit.emit(kb, Combat.is_special(s.kind), dealt, Combat.move_name(s.kind, s.dir, s.fighter))
+			struck.emit(tgt, kb, Combat.is_special(s.kind), dealt)
+			if s.shape != "icicles" and s.shape != "burst" and s.shape != "pillar":
 				done = true                       # a flying spell stops on the hit
+		if landed and not done:
+			done = true
+			if s.spec.has("patch"):                 # RIME ROOT: the ice spreads where it lands
+				_spawn_patch(s, s.pos)
 		_update_visual(s)
 		if done:
 			if s.node:
@@ -238,7 +363,7 @@ func _touches(s: Dictionary, tgt: Body) -> bool:
 	if tgt == null or tgt.invuln > 0.0:
 		return false
 	var p: Vector3 = s.pos
-	if s.shape == "icicles":                    # a column of ice: radius around the spot, up to its height
+	if s.shape == "icicles" or s.shape == "pillar":   # a column: radius around the spot, up to its height
 		var hd := Vector2(tgt.pos.x - p.x, tgt.pos.z - p.z).length()
 		return hd <= s.r + BODY_R and tgt.pos.y > p.y - Tune.HEIGHT and tgt.pos.y < p.y + s.spec.height
 	# a sphere vs the fighter's capsule
@@ -384,6 +509,69 @@ func _make_visual(s: Dictionary) -> Node3D:
 			mark.mesh = mm
 			mark.material_override = _glow_mat(color, 0.6)
 			root.add_child(mark)
+		"shot":
+			if s.spec.get("rock", false):               # stone: a solid, rough lump (lit, not glowing)
+				var rock := MeshInstance3D.new()
+				var rm := SphereMesh.new()
+				rm.radius = s.r * 0.85
+				rm.height = s.r * 1.5
+				rm.radial_segments = 6
+				rm.rings = 3
+				rock.mesh = rm
+				var mat := StandardMaterial3D.new()
+				mat.albedo_color = Color(color)
+				mat.roughness = 1.0
+				rock.material_override = mat
+				root.add_child(rock)
+			else:                                       # rime / cinder: a glowing streak
+				var head := MeshInstance3D.new()
+				var hm2 := SphereMesh.new()
+				hm2.radius = s.r * 0.55
+				hm2.height = s.r * 1.1
+				head.mesh = hm2
+				head.material_override = _glow_mat("#ffffff", 0.9)
+				root.add_child(head)
+				var trail := MeshInstance3D.new()
+				var tm2 := CylinderMesh.new()
+				tm2.top_radius = s.r * 0.6
+				tm2.bottom_radius = 0.0
+				tm2.height = 0.9
+				trail.mesh = tm2
+				trail.material_override = _glow_mat(color, 0.6)
+				trail.rotation.x = PI / 2
+				trail.position.z = 0.4
+				root.add_child(trail)
+		"pillar":
+			var col := MeshInstance3D.new()
+			col.name = "Column"
+			var bm := BoxMesh.new()
+			bm.size = Vector3(s.r * 1.5, s.spec.height, s.r * 1.5)
+			col.mesh = bm
+			var smat := StandardMaterial3D.new()
+			smat.albedo_color = Color(color)
+			smat.roughness = 1.0
+			col.material_override = smat
+			col.position.y = s.spec.height / 2.0
+			root.add_child(col)
+			var warn := MeshInstance3D.new()             # the warning ring on the floor
+			warn.name = "Mark"
+			var wm := CylinderMesh.new()
+			wm.top_radius = s.r + 0.2
+			wm.bottom_radius = s.r + 0.2
+			wm.height = 0.03
+			warn.mesh = wm
+			warn.material_override = _glow_mat("#ffcf8a", 0.55)
+			root.add_child(warn)
+		"patch":
+			var ice := MeshInstance3D.new()
+			var im := CylinderMesh.new()
+			im.top_radius = s.r
+			im.bottom_radius = s.r
+			im.height = 0.04
+			ice.mesh = im
+			ice.material_override = _glow_mat(color, 0.45, false)
+			ice.position.y = 0.03
+			root.add_child(ice)
 		"ball", "burst":
 			var core := MeshInstance3D.new()
 			var sm := SphereMesh.new()
@@ -471,7 +659,16 @@ func _update_visual(s: Dictionary) -> void:
 				if k == 4:
 					f.rotation.z = curl * 0.6
 			n.scale = Vector3.ONE
-		"stream", "homing":                        # point along the way it's flying
+		"pillar":                                  # warning ring, then the column punches up and sinks back
+			var col: Node3D = n.get_node("Column")
+			var rise := clampf(age / 0.06, 0.0, 1.0) if age >= 0.0 else 0.0
+			var fade := clampf((s.life - age) / 0.1, 0.0, 1.0)
+			col.scale = Vector3(1, maxf(0.01, rise * fade), 1)
+			col.position.y = s.spec.height * col.scale.y / 2.0
+			(n.get_node("Mark") as Node3D).visible = age < 0.05
+		"patch":                                   # melts away in its last half-second
+			n.scale = Vector3.ONE * clampf((s.life - s.t) / 0.5, 0.05, 1.0)
+		"stream", "homing", "shot":                # point along the way it's flying
 			if s.vel.length() > 0.01:
 				n.look_at(s.pos + s.vel, Vector3.UP if absf(s.vel.normalized().y) < 0.99 else Vector3.FORWARD)
 			n.scale = Vector3.ONE * clampf(age / 0.06, 0.3, 1.0)

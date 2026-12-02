@@ -44,6 +44,18 @@ var _zig_t := 0.0
 var _zig_sign := 1.0
 var _sprinting := false
 
+# ---- kit mode: the bot can also play a ranged kit (the Bender, or the Wizard) instead of the hammer ----
+# fighter = "hammer" runs the prototype's bot exactly as before; anything else runs _kit_tick.
+const ROOT_REACT := 0.25         # s before a rooted bot jumps out of it
+const KIT_COLOR := {"hammer": "#d9534f", "wizard": "#5a3f9e", "bender": "#2c5f66"}
+var fighter := "hammer"
+var pitch := 0.0                 # kit mode aims up/down (the hammer bot always swings level)
+var respawn_at := RESPAWN        # where it comes back after a KO (bot-vs-bot sims move one of them)
+var _root_wait := 0.0
+var _strafe_t := 0.0
+var _strafe_sign := 1.0
+var _chain := 0                  # RIME DARTs left in the current burst
+
 # visuals
 var _rig_pivot: Node3D
 var _head_mat: StandardMaterial3D
@@ -162,9 +174,19 @@ func choose_attack() -> Dictionary:
 	return {"kind": Combat.move_kind(kind, b.grounded), "dir": dir}   # airborne bot → aerials, same as you
 
 
+## Play a different fighter (kit mode) or the hammer. Recolours the body.
+func set_fighter(f: String) -> void:
+	fighter = f
+	if _body_mat:
+		_body_mat.albedo_color = Color(KIT_COLOR.get(f, "#d9534f"))
+
+
 ## One physics tick.
 func tick(dt: float) -> void:
 	_prev_pos = b.pos
+	if fighter != "hammer":
+		_kit_tick(dt)
+		return
 	if b.held_t > 0.0:                      # caught in a GRASPING HAND: frozen, can't act
 		b.held_t -= dt
 		b.pos = b.held_pos
@@ -175,6 +197,7 @@ func tick(dt: float) -> void:
 		return
 	b.hitstun = maxf(0.0, b.hitstun - dt)
 	cooldown = maxf(0.0, cooldown - dt)
+	Kit.tick_status(b, dt)                  # a Bender's element effects wear off (no-op if never touched)
 	var a := atk
 	var A: Dictionary = Combat.ATTACKS[a.kind]
 	var dx := target.pos.x - b.pos.x
@@ -262,16 +285,27 @@ func tick(dt: float) -> void:
 			a.t = 0.0
 			cooldown = COOLDOWN[0] + rand.call() * (COOLDOWN[1] - COOLDOWN[0])
 
+	if b.root_t > 0.0:                      # ROOTED by a Bender: no walking; it jumps out after a beat
+		wish = _rooted(dt)
+
 	# --- move (same rules as you) ---
 	var hv := Vector3(b.vel.x, 0, b.vel.z)
 	var before := hv.length()
-	hv += wish * (ACCEL if b.grounded else AIR_ACCEL) * dt
+	var acc := ACCEL if b.grounded else AIR_ACCEL
+	if b.iced_t > 0.0 and b.grounded:
+		acc *= Kit.ICE_ACCEL                # on a Bender's ice patch: slidey
+	hv += wish * acc * dt
 	if b.grounded and wish.length_squared() == 0.0:
-		hv *= maxf(0.0, 1.0 - (5.0 if b.hitstun > 0.0 else Tune.FRICTION) * dt)
+		var fr := 5.0 if b.hitstun > 0.0 else Tune.FRICTION
+		if b.iced_t > 0.0:
+			fr *= Kit.ICE_FRICTION
+		hv *= maxf(0.0, 1.0 - fr * dt)
 	var top := SPRINT_SPEED if aware and (_sprinting or _dodge_t > 0.0) else SPEED
 	var cap := top if (b.grounded and b.hitstun == 0.0) else maxf(top, before - 4.0 * dt)
 	if hv.length() > cap:
 		hv = hv.normalized() * cap
+	if b.root_t > 0.0 and b.grounded:
+		hv = Vector3()
 	b.vel.x = hv.x
 	b.vel.z = hv.z
 	b.vel.y = maxf(b.vel.y + Tune.GRAVITY * dt, Tune.MAX_FALL)
@@ -346,6 +380,301 @@ func _read_spells() -> void:
 		return
 
 
+## Rooted: stand still, then hop out of it (a jump breaks a root). Returns the (empty) walk input.
+func _rooted(dt: float) -> Vector3:
+	if not b.grounded:
+		b.root_t = 0.0
+		_root_wait = 0.0
+		return Vector3()
+	if b.hitstun == 0.0:
+		_root_wait += dt
+		if _root_wait >= ROOT_REACT:
+			_root_wait = 0.0
+			b.root_t = 0.0
+			b.vel.y = Tune.JUMP_V
+			b.grounded = false
+	return Vector3()
+
+
+# ---------- kit mode: the bot plays the Bender or the Wizard ----------
+# Same body rules, same telegraph (TELL) on its attacks, same reading of spells when `aware`.
+# It keeps its favourite range, shoots at range, uses its close moves up close, and recovers with
+# its own kit (Bender: EMBER DASH, double jump, GALE HOP. Wizard: double jump, float, BLAST-OFF).
+
+func _kit_tick(dt: float) -> void:
+	if b.held_t > 0.0:                      # caught in a GRASPING HAND: frozen, can't act
+		b.held_t -= dt
+		b.pos = b.held_pos
+		b.vel = Vector3()
+		atk.phase = "idle"
+		if b.held_t <= 0.0:
+			b.hitstun = 0.15
+		return
+	b.hitstun = maxf(0.0, b.hitstun - dt)
+	cooldown = maxf(0.0, cooldown - dt)
+	Kit.tick_status(b, dt)
+	var a := atk
+	var dx := target.pos.x - b.pos.x
+	var dz := target.pos.z - b.pos.z
+	var dist := Vector2(dx, dz).length()
+	var dy := target.pos.y - b.pos.y
+	var wish := Vector3()
+	var free := b.hitstun == 0.0
+	var recovering := not b.grounded and (off_main_stage(b) or b.pos.y < -0.5)
+	_sprinting = false
+	if free:
+		var want_yaw := atan2(-dx, -dz)
+		if (a.phase == "idle" or a.phase == "windup") and not recovering:
+			var turn := angle_to(yaw, want_yaw)
+			yaw += signf(turn) * minf(absf(turn), TURN_RATE * dt)
+		if a.phase == "idle":
+			pitch = clampf(atan2(dy + 0.4, maxf(dist, 0.1)), -0.8, 0.8)    # aim at their chest
+		if recovering:
+			wish = _kit_recover(a)
+		elif fighter == "wizard" and projectiles and projectiles.holding(b):
+			projectiles.throw(b, _edge_drag(), yaw)    # holding them: throw toward their nearest edge
+			a.phase = "recover"
+			a.t = 0.0
+			a.kind = "special"
+			a.dir = "neutral"
+			a.cd = 0.6
+			a.no_tell = true
+		elif a.phase == "idle":
+			wish = _kit_spacing(dist, dt)
+			if cooldown == 0.0 and absf(angle_to(yaw, want_yaw)) < CONE and target.invuln == 0.0 and absf(dy) < 6.0:
+				if fighter == "bender":
+					_bender_pick(a, dist, dy)
+				else:
+					_wizard_pick(a, dist, dy)
+	elif a.phase != "idle":
+		a.phase = "idle"                             # getting hit cancels its swing
+	if aware and free and a.phase == "idle" and not recovering:
+		_read_spells()
+		if _dodge_t > 0.0:
+			_dodge_t -= dt
+			wish = _dodge_dir
+	if a.phase != "idle":
+		_kit_swing(a, dt)
+	if b.root_t > 0.0:
+		wish = _rooted(dt)
+	_kit_move(wish, dt, recovering)
+
+
+## Its move: windup (telegraphed) → active (cast / hit / move) → recover.
+func _kit_swing(a: Dictionary, dt: float) -> void:
+	var A := Kit.timing(fighter, a.kind, a.dir, a.get("ramp", 0))
+	var m := Combat.move(fighter, a.kind, a.dir)
+	var tell := 0.0 if a.get("no_tell", false) else TELL
+	a.t += dt
+	if a.phase == "windup":
+		Kit.windup_fx(b, m)
+		if a.t >= A.windup + tell:
+			a.phase = "active"
+			a.t = 0.0
+			if m.has("proj") and projectiles:
+				projectiles.cast(b, yaw, pitch, target, fighter, a.kind, a.dir)
+			Kit.wizard_fx(b, m, yaw, pitch)
+			if fighter == "bender":
+				Kit.active_fx(b, m, yaw, pitch, projectiles, target, fighter, a.dir)
+	elif a.phase == "active":
+		Kit.active_tick(b, m)
+		if not a.hit_done and not m.has("proj") and not m.has("nohit") and m.get("dmg", 0) > 0 \
+				and Combat.in_reach(b, yaw, pitch, target, a.kind, a.dir, fighter):
+			a.hit_done = true
+			var kb := Combat.apply_hit(target, a.kind, a.dir, yaw, fighter)
+			hit_player.emit(kb, Combat.is_special(a.kind))
+		if a.t >= A.active:
+			a.phase = "recover"
+			a.t = 0.0
+	elif a.phase == "recover" and a.t >= A.recover:
+		a.phase = "idle"
+		a.t = 0.0
+		cooldown = a.get("cd", 0.5)
+
+
+## Movement: the hammer bot's rules plus blast/dash flight (no gravity), the Wizard's float,
+## the Bender's air control, and the slam.
+func _kit_move(wish: Vector3, dt: float, recovering: bool) -> void:
+	var hv := Vector3(b.vel.x, 0, b.vel.z)
+	var before := hv.length()
+	var air_k: float = Fighters.STATS.get(fighter, {}).get("air_accel", Tune.AIR_ACCEL) / Tune.AIR_ACCEL
+	var acc: float = ACCEL if b.grounded else AIR_ACCEL * air_k
+	if b.iced_t > 0.0 and b.grounded:
+		acc *= Kit.ICE_ACCEL
+	hv += wish * acc * dt
+	if b.grounded and wish.length_squared() == 0.0:
+		var fr := 5.0 if b.hitstun > 0.0 else Tune.FRICTION
+		if b.iced_t > 0.0:
+			fr *= Kit.ICE_FRICTION
+		hv *= maxf(0.0, 1.0 - fr * dt)
+	var top := SPRINT_SPEED if (_sprinting or _dodge_t > 0.0) else SPEED
+	var cap := top if (b.grounded and b.hitstun == 0.0) else maxf(top, before - 4.0 * dt)
+	if hv.length() > cap:
+		hv = hv.normalized() * cap
+	if b.root_t > 0.0 and b.grounded:
+		hv = Vector3()
+	b.vel.x = hv.x
+	b.vel.z = hv.z
+	if b.blast_t > 0.0:
+		b.blast_t -= dt
+	else:
+		b.vel.y = maxf(b.vel.y + Tune.GRAVITY * dt, Tune.MAX_FALL)
+	if fighter == "wizard":
+		Kit.float_step(b, dt, recovering)
+	Phys.move(b, dt, platforms)
+	if b.slam:
+		var kb := Kit.slam_step(b, yaw, target, projectiles, fighter)
+		if kb >= 0.0:
+			hit_player.emit(kb, true)
+	if Phys.out_of_bounds(b):
+		knock_out()
+
+
+## Keep its favourite range: close in when far, back off when crowded (not off the edge), strafe between.
+func _kit_spacing(dist: float, dt: float) -> Vector3:
+	var lo := 3.5 if fighter == "bender" else 3.0
+	var hi := 7.5 if fighter == "bender" else 5.5
+	var tx := clampf(target.pos.x, -STAGE.x + 1.0, STAGE.x - 1.0)
+	var tz := clampf(target.pos.z, -STAGE.y + 1.0, STAGE.y - 1.0)
+	var to := Vector3(tx - b.pos.x, 0, tz - b.pos.z)
+	if to.length() < 0.05:
+		return Vector3()
+	var home := Vector3(-b.pos.x, 0, -b.pos.z)
+	var near_edge := absf(b.pos.x) > STAGE.x - 2.0 or absf(b.pos.z) > STAGE.y - 2.0
+	var w: Vector3
+	if dist > hi:
+		w = to.normalized()
+		_sprinting = dist > hi + 3.0
+	elif dist < lo and not near_edge:
+		w = -to.normalized()
+	else:
+		_strafe_t -= dt
+		if _strafe_t <= 0.0:
+			_strafe_t = 1.0
+			_strafe_sign = -_strafe_sign
+		w = Vector3(-to.z, 0, to.x).normalized() * _strafe_sign * 0.7
+	if near_edge and home.length() > 0.1:
+		w = (w + home.normalized()).normalized()
+	return w
+
+
+## Off the stage: head home with its own recovery.
+func _kit_recover(a: Dictionary) -> Vector3:
+	var home := Vector3(-b.pos.x, 0, -b.pos.z).normalized()
+	yaw = atan2(b.pos.x, b.pos.z)                           # face the stage
+	if a.phase != "idle" or b.hitstun > 0.0:
+		return home
+	var beyond := maxf(absf(b.pos.x) - STAGE.x, absf(b.pos.z) - STAGE.y)
+	if fighter == "bender":
+		# jump, then GALE HOP, and keep EMBER DASH for the last stretch (unless it's very far out)
+		var dash_now := not b.used_side and b.pos.y > -4.0 \
+			and (beyond > 7.0 or (beyond > 1.0 and b.used_up and b.vel.y < 0.0 and b.pos.y < 3.0))
+		if dash_now:
+			_kit_start(a, "special", "right", 0.3, false)   # EMBER DASH (it slants forward, toward the stage)
+		elif b.vel.y < 0.0 and b.pos.y < 1.0 and b.air_jumps < Tune.MAX_AIR_JUMPS:
+			b.vel.y = Tune.AIR_JUMP_V
+			b.air_jumps += 1
+		elif b.vel.y < 0.0 and b.pos.y < 1.5 and b.air_jumps >= Tune.MAX_AIR_JUMPS and not b.used_up:
+			_kit_start(a, "special", "up", 0.3, false)       # GALE HOP
+	else:
+		if b.vel.y < 0.0 and b.pos.y < 1.0 and b.air_jumps < Tune.MAX_AIR_JUMPS:
+			b.vel.y = Tune.AIR_JUMP_V
+			b.air_jumps += 1
+		elif b.vel.y < 0.0 and b.pos.y < 1.2 and b.air_jumps >= Tune.MAX_AIR_JUMPS and not b.used_up:
+			pitch = clampf(atan2(1.5 - b.pos.y, maxf(0.5, beyond + 3.0)), -0.3, 1.2)
+			_kit_start(a, "special", "up", 0.3, false)       # BLAST-OFF toward a point inside the edge
+	return home
+
+
+func _kit_start(a: Dictionary, base: String, dir: String, cd: float, tell := true) -> void:
+	_start(a, Combat.move_kind(base, b.grounded), dir, 0.0)
+	a.cd = cd
+	a.no_tell = not tell
+	a.ramp = b.ramp
+
+
+## Which sideways move sends the target toward its nearest edge.
+func _edge_side() -> String:
+	var out := Vector3(target.pos.x / STAGE.x, 0, target.pos.z / STAGE.y)
+	return "right" if Combat.right_of(yaw).dot(out) >= 0.0 else "left"
+
+
+## Throw direction (Wizard's hand) toward the target's nearest edge.
+func _edge_drag() -> String:
+	var out := Vector3(target.pos.x / STAGE.x, 0, target.pos.z / STAGE.y)
+	var f := Combat.fwd_of(yaw)
+	var r := Combat.right_of(yaw)
+	if f.dot(out) >= absf(r.dot(out)):
+		return "neutral"
+	return "right" if r.dot(out) > 0.0 else "left"
+
+
+func _bender_pick(a: Dictionary, dist: float, dy: float) -> void:
+	var roll: float = rand.call()
+	if b.grounded:
+		if _chain > 0 and dist < 12.0:
+			_chain -= 1
+			_kit_start(a, "normal", "neutral", 0.0)                       # RIME DART burst
+		elif dist < 2.6 and absf(dy) < 1.5:
+			if dist < 1.7 and roll < 0.3 and target.grounded:
+				_kit_start(a, "special", "up", 0.8)                       # GALE HOP: get off me
+			else:
+				_kit_start(a, "normal", _edge_side(), 0.55)               # GUST PALM toward the edge
+		elif dy > 1.5 and dist < 6.0:
+			_kit_start(a, "normal", "up", 0.5)                            # CINDER ARC: anti-air
+		elif target.root_t > 0.0 and dist > 2.0 and dist < 9.0:
+			pitch = -atan2(Tune.EYE, dist)                                # QUARRY PILLAR under the rooted foe
+			_kit_start(a, "special", "down", 0.6)
+		elif target.damage > 100.0 and dist < 11.0 and roll < 0.6:
+			pitch = Kit.lob_pitch(dist, dy + 0.9 - (Tune.EYE - 0.25), 13.0, 4.0)
+			_kit_start(a, "special", "neutral", 0.6)                      # QUARRY SHOT to finish
+		elif dist > 11.0:
+			if roll < 0.4:
+				pitch = Kit.lob_pitch(dist, dy + 0.9 - (Tune.EYE - 0.25), 13.0, 4.0)
+				_kit_start(a, "special", "neutral", 0.7)
+		elif roll < 0.35:
+			_chain = 2
+			_kit_start(a, "normal", "neutral", 0.0)
+		elif roll < 0.6 and dist > 5.0 and dist < 8.5:
+			_kit_start(a, "special", "left" if rand.call() < 0.5 else "right", 0.6)   # CINDER CURVE
+		elif roll < 0.8 and target.grounded:
+			pitch = Kit.lob_pitch(dist, dy + 0.3 - (Tune.EYE - 0.25), 17.0, 26.0)
+			_kit_start(a, "normal", "down", 0.6)                          # RIME ROOT
+		else:
+			pitch = Kit.lob_pitch(dist, dy + 0.9 - (Tune.EYE - 0.25), 13.0, 4.0)
+			_kit_start(a, "special", "neutral", 0.7)                      # QUARRY SHOT
+	else:
+		if dist < 2.3 and absf(dy) < 2.0:
+			_kit_start(a, "normal", "neutral", 0.5)                       # GUST RING
+		elif dy < -1.0 and dist < 3.0:
+			_kit_start(a, "normal", "down", 0.6)                          # QUARRY DROP
+		elif dy > 1.0 and dist < 6.0:
+			_kit_start(a, "normal", "up", 0.5)                            # CINDER ARC
+		elif dist < 7.0:
+			_kit_start(a, "normal", _edge_side(), 0.5)                    # SLEET FAN
+
+
+func _wizard_pick(a: Dictionary, dist: float, dy: float) -> void:
+	var roll: float = rand.call()
+	if not b.grounded:
+		if dist < 4.0:
+			_kit_start(a, "normal", "neutral", 0.5)                       # ARCANE POP
+		else:
+			_kit_start(a, "special", "right", 0.6)                        # MAGIC MISSILE
+	elif dist < 2.3 and absf(dy) < 1.5:
+		_kit_start(a, "normal", _edge_side(), 0.5)                        # TOME SMACK toward the edge
+	elif dy > 1.5 and dist < 3.5:
+		_kit_start(a, "normal", "up", 0.5)                                # FIREBALL
+	elif target.damage > 70.0 and not off_main_stage(target) and dist < 12.0:
+		_kit_start(a, "special", "down", 1.0)                             # GRASPING HAND, then a throw
+	elif roll < 0.55:
+		_kit_start(a, "special", "right", 0.5)                            # MAGIC MISSILE
+	elif roll < 0.77 and dist < 9.0:
+		_kit_start(a, "special", "neutral", 0.45)                         # WATER STREAM
+	else:
+		_kit_start(a, "special", "left", 0.6)                             # THUNDER BALL
+
+
 func _start(a: Dictionary, kind: String, dir: String, t0: float) -> void:
 	a.kind = kind
 	a.dir = dir
@@ -367,7 +696,12 @@ func _can_hit_ground() -> bool:
 func knock_out() -> void:
 	b.held_t = 0.0
 	b.stocks = maxi(0, b.stocks - 1)
-	b.pos = RESPAWN
+	b.pos = respawn_at
+	b.clear_status()
+	b.blast_t = 0.0
+	b.float_left = Tune.FLOAT_TIME
+	b.hover_t = 0.0
+	_chain = 0
 	b.vel = Vector3()
 	b.damage = 0.0
 	b.hitstun = 0.0
@@ -391,7 +725,7 @@ func _process(dt: float) -> void:
 		if _flash <= 0.0:
 			_body_mat.emission = Color.BLACK
 	# its hammer telegraphs: windup raises toward the attack direction, active swings through
-	var A: Dictionary = Combat.ATTACKS[atk.kind]
+	var A: Dictionary = Combat.ATTACKS[atk.kind] if fighter == "hammer" else Kit.timing(fighter, atk.kind, atk.dir, atk.get("ramp", 0))
 	var w: Dictionary = Combat.POSES[atk.dir][0]
 	var e: Dictionary = Combat.POSES[atk.dir][1]
 	var rest := {"x": -0.5, "y": 0.0, "z": 0.0, "push": 0.0}

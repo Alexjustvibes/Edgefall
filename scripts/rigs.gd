@@ -5,7 +5,52 @@ class_name Rigs
 
 
 static func build(fighter: String, cam: Node3D) -> Dictionary:
+	if fighter == "bender":
+		return build_bender(cam)
 	return build_wizard(cam) if fighter == "wizard" else build_hammer(cam)
+
+
+## The Bender: wrapped forearms in a slate-teal robe. The left hand is open (darts, swats, lobs);
+## the right is the focus hand, with four element orbs (stone, rime, cinder, gust) hovering over the palm.
+## The orb of the element being used lights up.
+static func build_bender(cam: Node3D) -> Dictionary:
+	var root := Node3D.new()
+	cam.add_child(root)
+	var robe := _mat("#2c5f66", 0.9)
+	var wrap := _mat("#d9cfb8", 0.95)
+	var skin := _mat("#c8916b", 0.8)
+
+	var pivot := Node3D.new()                                   # left hand
+	pivot.position = Vector3(-0.24, -0.26, -0.3)
+	root.add_child(pivot)
+	_mesh(pivot, _cyl(0.05, 0.065, 0.24), robe, Vector3(0.02, -0.02, 0.08), Vector3(PI / 2, 0, 0))
+	_mesh(pivot, _cyl(0.045, 0.05, 0.08), wrap, Vector3(0.01, -0.01, -0.03), Vector3(PI / 2, 0, 0))   # wrist wrap
+	_mesh(pivot, _box(0.09, 0.04, 0.11), skin, Vector3(0, 0, -0.1))
+	for i in 4:                                                 # fingers open, palm forward
+		_mesh(pivot, _box(0.018, 0.022, 0.07), skin, Vector3(-0.03 + i * 0.02, 0.0, -0.19))
+	_mesh(pivot, _box(0.022, 0.022, 0.06), skin, Vector3(0.055, 0.0, -0.11), Vector3(0, -0.6, 0))
+	var glow := _glow_mat("#cfe7e9", 0.4, 0.0)                  # a band of light across the palm on swings
+	_mesh(pivot, _box(0.092, 0.006, 0.03), glow, Vector3(0, 0.022, -0.1))
+
+	var focus := Node3D.new()                                   # right hand: the focus
+	focus.position = Vector3(0.23, -0.27, -0.3)
+	root.add_child(focus)
+	_mesh(focus, _cyl(0.05, 0.065, 0.24), robe, Vector3(-0.02, -0.02, 0.08), Vector3(PI / 2, 0, 0))
+	_mesh(focus, _cyl(0.045, 0.05, 0.08), wrap, Vector3(-0.01, -0.01, -0.03), Vector3(PI / 2, 0, 0))
+	_mesh(focus, _box(0.09, 0.04, 0.11), skin, Vector3(0, 0, -0.1))
+	var core := _glow_mat("#fff6e0", 0.2, 0.0)                  # a small light the orbs circle
+	_mesh(focus, _sphere(0.014), core, Vector3(0, 0.08, -0.12))
+	var orbs := {}
+	var k := 0
+	for e: String in ["stone", "rime", "cinder", "gust"]:
+		var om := _glow_mat(Fighters.ELEM_COLOR[e], 0.3, 0.0)
+		om.emission = Color(Fighters.ELEM_COLOR[e]) * 0.25
+		var a := k * TAU / 4.0 + 0.4
+		_mesh(focus, _sphere(0.017), om, Vector3(cos(a) * 0.05, 0.08 + sin(a * 2.0) * 0.008, -0.12 + sin(a) * 0.05))
+		orbs[e] = om
+		k += 1
+	return {"root": root, "pivot": pivot, "base_z": -0.3, "glow": glow,
+		"wand_pivot": focus, "wand_base_z": -0.3, "wand_glow": core, "dagger": null, "tome": null, "orbs": orbs}
 
 
 static func _mat(c: String, rough := 0.7, metal := 0.0) -> StandardMaterial3D:

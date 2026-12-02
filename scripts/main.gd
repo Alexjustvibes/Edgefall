@@ -119,6 +119,9 @@ func _ready() -> void:
 	var fi := args.find("--fighter")
 	if fi >= 0 and fi + 1 < args.size():
 		player.set_fighter(args[fi + 1])
+	var bf := args.find("--bot-fighter")              # dev: the bot plays "wizard" or "bender" instead of the hammer
+	if bf >= 0 and bf + 1 < args.size():
+		bot.set_fighter(args[bf + 1])
 	var i := args.find("--screenshot")
 	if i >= 0 and i + 1 < args.size():
 		_shot_path = args[i + 1]
@@ -264,7 +267,7 @@ func start_match() -> void:
 	last_beep = 4
 	hit_stop = 0.0
 	projectiles.clear()
-	bot.aware = player.fighter == "wizard"     # the bot reads spells only when there are spells to read
+	bot.aware = player.fighter != "hammer"     # the bot reads spells only when there are spells to read
 	_set_state("countdown")
 
 
@@ -281,6 +284,7 @@ func _reset_body(p: Node, at: Vector3, face: float) -> void:
 	b.held_t = 0.0
 	b.used_up = false
 	b.used_side = false
+	b.clear_status()
 	p.yaw = face
 	p.pitch = 0.0
 	p.swing.phase = "idle"
@@ -304,6 +308,7 @@ func _reset_fighters() -> void:
 	d.grounded = true   # starts standing, like the prototype
 	d.used_up = false
 	d.used_side = false
+	d.clear_status()
 	bot.yaw = PI
 	bot.atk.phase = "idle"
 	bot.cooldown = 1.0
@@ -401,10 +406,16 @@ func _on_p2_hit(kb: float, special: bool, _move: String) -> void:       # P2's m
 	_versus_hit(player, player2, kb, special)
 
 
-## A spell connected (bot mode: it was yours, on the bot).
+## A spell connected (bot mode). If the bot is playing a spell-casting kit, its spells can hit you too.
 func _on_spell_hit(kb: float, special: bool, dmg: float, _move: String) -> void:
 	if mode == "versus":
 		return                                     # split screen uses _on_spell_struck (it knows who got hit)
+	if bot.fighter != "hammer":
+		return                                     # a kit bot casts too: _on_spell_struck tells whose spell hit whom
+	_spell_on_bot(kb, special, dmg)
+
+
+func _spell_on_bot(kb: float, special: bool, dmg: float) -> void:
 	bot.flash(special)
 	bot.update_label()
 	stats.hits += 1
@@ -415,6 +426,11 @@ func _on_spell_hit(kb: float, special: bool, dmg: float, _move: String) -> void:
 
 func _on_spell_struck(target: Body, kb: float, special: bool, dmg: float) -> void:
 	if mode != "versus":
+		if bot.fighter != "hammer":                # kit bot: route by who got hit
+			if target == bot.b:
+				_spell_on_bot(kb, special, dmg)
+			else:
+				_on_bot_hit(kb, special)
 		return
 	var victim: Node = player if target == player.b else player2
 	var attacker: Node = player2 if victim == player else player
@@ -746,13 +762,14 @@ func _notification(what: int) -> void:
 
 func _process(dt: float) -> void:
 	_update_overlay()
-	var opp_name := "P2" if mode == "versus" else "BOT"
+	var opp_name: String = ("P2 " + Fighters.INFO[player2.fighter].short) if mode == "versus" \
+		else ("BOT" if bot.fighter == "hammer" else "BOT " + Fighters.INFO[bot.fighter].short)
 	var opp: Body = player2.b if mode == "versus" else bot.b
 	hud.update(dt, player, projectiles, overlay.visible)
 	hud.update_stocks(player.b, opp_name, opp)
 	if mode == "versus" and hud2:
 		hud2.update(dt, player2, projectiles, overlay.visible)
-		hud2.update_stocks(player2.b, "P1", player.b)
+		hud2.update_stocks(player2.b, "P1 " + Fighters.INFO[player.fighter].short, player.b)
 	_update_trails(dt)
 	debug_label.visible = mode == "bot" and not overlay.visible
 	var pb: Body = player.b

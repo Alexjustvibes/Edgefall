@@ -32,7 +32,7 @@ func setup(fighter: String, seed_val: int) -> void:
 	p.opponent = bot.b
 	p.projectiles = proj
 	bot.projectiles = proj
-	bot.aware = fighter == "wizard"
+	bot.aware = fighter != "hammer"
 	var box := [seed_val]
 	bot.rand = func() -> float:
 		box[0] = (box[0] * 16807) % 2147483647
@@ -45,6 +45,7 @@ func setup(fighter: String, seed_val: int) -> void:
 	bot.cooldown = 1.0
 	cd = 0.0
 	pending_release = -1
+	dart_chain = 0
 	move_use = {}
 	hits_taken = 0
 	hits_landed = 0
@@ -97,6 +98,8 @@ func think(fighter: String) -> Dictionary:
 		pending_release -= 1
 		if pending_release < 0:
 			p.release_aim()
+	if fighter == "bender":
+		return think_bender(P, D, dx, dz, dist, dy)
 	# --- recovery: off the stage and in the air → head home ---
 	if not P.grounded and (off_stage(P) or P.pos.y < -0.5):
 		p.yaw = atan2(P.pos.x, P.pos.z)                       # face the stage
@@ -164,6 +167,85 @@ func think(fighter: String) -> Dictionary:
 	return inp
 
 
+## The Bender auto-player: hold mid range (4-8 m), shoot (dart bursts, curves, lobbed roots, stones),
+## pillar a rooted bot, anti-air with CINDER ARC, gust palm up close, EMBER DASH + GALE HOP to recover.
+var dart_chain := 0
+
+func think_bender(P: Body, D: Body, dx: float, dz: float, dist: float, dy: float) -> Dictionary:
+	var inp := {}
+	if not P.grounded and (off_stage(P) or P.pos.y < -0.5):
+		p.yaw = atan2(P.pos.x, P.pos.z)                       # face the stage
+		inp.w = true
+		var beyond := maxf(absf(P.pos.x) - STAGE.x, absf(P.pos.z) - STAGE.y)
+		var ready: bool = p.swing.phase == "idle" and P.hitstun == 0.0 and not p.aim.active
+		if ready and beyond > 3.0 and not P.used_side and P.pos.y > -4.0:
+			attack("special", "right")                        # EMBER DASH (slants forward, toward the stage)
+		elif P.vel.y < 0.0 and P.pos.y < 1.0 and P.air_jumps < Tune.MAX_AIR_JUMPS:
+			inp.jump = true
+		elif ready and P.vel.y < 0.0 and P.pos.y < 1.2 and not P.used_up:
+			attack("special", "up")                           # GALE HOP
+		return inp
+	if p.swing.phase == "idle" and not p.aim.active:           # hold the aim (lob pitch) until the move is out
+		p.yaw = atan2(-dx, -dz)
+		p.pitch = clampf(atan2(dy + 0.4, maxf(dist, 0.1)), -0.8, 0.8)
+	var edge_close := absf(P.pos.x) > STAGE.x - 1.5 or absf(P.pos.z) > STAGE.y - 1.5
+	inp.w = dist > 8.0 and not edge_close
+	inp.s = dist < 3.5 and not edge_close
+	if edge_close:                                            # backed up to the edge: strafe back toward the middle
+		var home := Vector3(-P.pos.x, 0, -P.pos.z).normalized()
+		var right := Combat.right_of(p.yaw)
+		inp.d = right.dot(home) > 0.2
+		inp.a = right.dot(home) < -0.2
+		inp.w = Combat.fwd_of(p.yaw).dot(home) > 0.2 or inp.w
+	if cd > 0.0 or p.swing.phase != "idle" or P.hitstun > 0.0 or p.aim.active:
+		return inp
+	var hand := Tune.EYE - 0.25
+	if not P.grounded:
+		if dist < 2.3 and absf(dy) < 2.0:
+			attack("normal", "neutral")                           # GUST RING
+		elif dy < -1.0 and dist < 3.0:
+			attack("normal", "down")                              # QUARRY DROP
+		elif dy > 1.0 and dist < 6.0:
+			attack("normal", "up")                                # CINDER ARC
+		else:
+			attack("normal", "left" if edge_dir() == "left" else "right")   # SLEET FAN
+		cd = 0.3
+	elif dart_chain > 0 and dist < 12.0:
+		dart_chain -= 1
+		attack("normal", "neutral")                               # RIME DART burst (the ramp)
+		cd = 0.0
+	elif dist < 2.4 and absf(dy) < 1.5:
+		attack("normal", "left" if edge_dir() == "left" else "right")       # GUST PALM toward the edge
+		cd = 0.3
+	elif dy > 1.5 and dist < 6.0:
+		attack("normal", "up")                                    # CINDER ARC: anti-air
+		cd = 0.35
+	elif D.root_t > 0.0 and dist > 2.0 and dist < 9.0:
+		p.pitch = -atan2(Tune.EYE, dist)
+		attack("special", "down")                                 # QUARRY PILLAR under the rooted bot
+		cd = 0.5
+	elif D.damage > 100.0 and dist < 11.0 and randf() < 0.6:
+		p.pitch = Kit.lob_pitch(dist, dy + 0.9 - hand, 13.0, 4.0)
+		attack("special", "neutral")                              # QUARRY SHOT to finish
+		cd = 0.5
+	elif randf() < 0.35:
+		dart_chain = 2
+		attack("normal", "neutral")
+		cd = 0.0
+	elif randf() < 0.45 and dist > 5.0 and dist < 8.5:
+		attack("special", "left" if randf() < 0.5 else "right")  # CINDER CURVE
+		cd = 0.45
+	elif randf() < 0.5 and D.grounded:
+		p.pitch = Kit.lob_pitch(dist, dy + 0.3 - hand, 17.0, 26.0)
+		attack("normal", "down")                                  # RIME ROOT
+		cd = 0.4
+	else:
+		p.pitch = Kit.lob_pitch(dist, dy + 0.9 - hand, 13.0, 4.0)
+		attack("special", "neutral")                              # QUARRY SHOT
+		cd = 0.5
+	return inp
+
+
 func play(fighter: String, seed_val: int) -> Dictionary:
 	seed(seed_val)
 	setup(fighter, seed_val)
@@ -211,9 +293,89 @@ func summary(fighter: String, seeds: Array) -> Dictionary:
 	return {"wins": wins, "time": time / n, "taken": taken / n}
 
 
+## Head-to-head: two bots (bot.gd) fight each other, one per fighter, same brain quality on both sides
+## (same telegraph, spell-reading on, same movement speeds). `a` starts at +z (and respawns there),
+## `b` at −z; `swap` flips the sides. Returns the result from `a`'s point of view.
+func duel(fa: String, fb: String, seed_val: int, swap: bool) -> Dictionary:
+	var pj: Node = ProjScript.new()
+	pj.platforms = Stage.platforms()
+	var A: Node = BotScript.new()
+	var B: Node = BotScript.new()
+	A.set_fighter(fa)
+	B.set_fighter(fb)
+	for pair: Array in [[A, B, seed_val], [B, A, seed_val * 31 + 7]]:
+		var me: Node = pair[0]
+		var them: Node = pair[1]
+		me.platforms = pj.platforms
+		me.target = them.b
+		me.projectiles = pj
+		me.aware = them.fighter != "hammer"           # reads spells only when the other side casts them
+		var box := [pair[2]]
+		me.rand = func() -> float:
+			box[0] = (box[0] * 16807) % 2147483647
+			return float(box[0] - 1) / 2147483646.0
+	var za := -6.0 if swap else 6.0
+	A.b.pos = Vector3(0, 0, za)
+	B.b.pos = Vector3(0, 0, -za)
+	A.respawn_at = Vector3(0, 8, za * 0.67)
+	B.respawn_at = Vector3(0, 8, -za * 0.67)
+	A.yaw = 0.0 if not swap else PI
+	B.yaw = PI if not swap else 0.0
+	for bt: Node in [A, B]:
+		bt.b.grounded = true
+		bt.cooldown = 1.0
+	var dealt := [0.0, 0.0]
+	A.hit_player.connect(func(_kb: float, _s: bool) -> void: dealt[0] += 1.0)
+	B.hit_player.connect(func(_kb: float, _s: bool) -> void: dealt[1] += 1.0)
+	pj.struck.connect(func(t: Body, _kb: float, _s: bool, _d: float) -> void:
+		dealt[0 if t == B.b else 1] += 1.0)
+	var t := 0.0
+	while t < MAX_TIME and A.b.stocks > 0 and B.b.stocks > 0:
+		A.tick(DT)
+		B.tick(DT)
+		pj.tick(DT)
+		t += DT
+	var r := {"won": B.b.stocks <= 0, "lost": A.b.stocks <= 0, "time": t, "a_stocks": A.b.stocks, "b_stocks": B.b.stocks,
+		"a_hits": dealt[0], "b_hits": dealt[1]}
+	A.free()
+	B.free()
+	pj.free()
+	return r
+
+
+func duel_summary(fa: String, fb: String, seeds: Array) -> void:
+	var wins := 0
+	var losses := 0
+	var time := 0.0
+	var a_st := 0
+	var b_st := 0
+	var a_hits := 0.0
+	var b_hits := 0.0
+	var n := 0
+	for s: int in seeds:
+		for swap: bool in [false, true]:
+			var r := duel(fa, fb, s, swap)
+			wins += int(r.won)
+			losses += int(r.lost)
+			time += r.time
+			a_st += r.a_stocks
+			b_st += r.b_stocks
+			a_hits += r.a_hits
+			b_hits += r.b_hits
+			n += 1
+	print("%-7s vs %-7s  wins %d/%d  losses %d  timeouts %d  avg match %.0f s  stocks left %.1f vs %.1f  hits landed %.0f vs %.0f" % [
+		fa.to_upper(), fb.to_upper(), wins, n, losses, n - wins - losses, time / n, float(a_st) / n, float(b_st) / n,
+		a_hits / n, b_hits / n])
+
+
 func _init() -> void:
 	var seeds := [101, 202, 303, 404, 505, 606, 707, 808]
 	print("BALANCE (8 matches each vs the same bot, same seeds)")
 	summary("hammer", seeds)
 	summary("wizard", seeds)
+	summary("bender", seeds)
+	print("HEAD-TO-HEAD (bot vs bot: both sides played by bot.gd; 8 seeds × both starting sides = 16 matches)")
+	duel_summary("bender", "hammer", seeds)
+	duel_summary("bender", "wizard", seeds)
+	duel_summary("wizard", "hammer", seeds)
 	quit()
