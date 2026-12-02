@@ -1,0 +1,485 @@
+extends Node3D
+## Spells that leave your hand: they fly, erupt from the ground or burst in place, and each hits once.
+## Ticked on the physics clock (after swings), so a spell is as deterministic as a hammer swing.
+##
+## Shapes (from a move's "proj" spec in Fighters):
+##   ball   = flies in a straight line (fireball, mana shot)
+##   wave   = flies forward along your aim, rippling side to side (rippling fire)
+##   burst  = a short blast in place, offset from you (mana burst)
+##   icicles = after a short delay, a ring of ice erupts from the ground ahead of you
+##   stream = a fast jet of water along your aim (water stream)
+##   orb    = drifts slowly along your aim and lingers (thunder ball)
+##   homing = steers toward the target at a limited turn rate (magic missile)
+##   grab   = marks the stage under the target; after a delay a hand erupts there and reaches up;
+##            a fighter still over the mark is HELD (grasping hand)
+## Spec extras: hand = "wand" (cast from the right hand), max_alive = how many of this spell may exist
+## at once (the oldest is removed), kb_travel = knock back along the spell's travel direction,
+## bounces = how many times it rebounds off the ground before the next touch ends it.
+
+signal hit(kb: float, special: bool, dmg: float, move_name: String)
+signal grabbed(target: Body)
+signal struck(target: Body, kb: float, special: bool, dmg: float)   # same as hit, plus who got hit (split screen)
+
+const BODY_R := Tune.RADIUS        # fighters are capsules: radius 0.4, height 1.8
+
+var platforms: Array = []
+var live: Array = []                # active spells
+var _mesh_cache := {}
+
+
+func clear() -> void:
+	for s in live:
+		if s.get("holding", false) and s.target:
+			s.target.held_t = 0.0
+		if s.node:
+			s.node.queue_free()
+	live.clear()
+
+
+## Cast a spell for `move` (owner body, facing yaw/pitch) at `target`.
+func cast(owner: Body, yaw: float, pitch: float, target: Body, fighter: String, kind: String, dir: String) -> void:
+	var m := Combat.move(fighter, kind, dir)
+	var spec: Dictionary = m.proj
+	var fwd := Combat.fwd_of(yaw)
+	var right := Combat.right_of(yaw)
+	var side := 0.25 if spec.get("hand", "") == "wand" else -0.25          # wand = right hand, else left
+	var hand := owner.pos + Vector3(0, Tune.EYE - 0.25, 0) + fwd * 0.55 + right * side
+	var look := Basis.from_euler(Vector3(pitch, yaw, 0)) * Vector3(0, 0, -1)
+	if spec.has("max_alive"):                                               # one at a time: the old one fizzles
+		var mine := live.filter(func(o: Dictionary) -> bool: return o.owner == owner and o.kind == kind and o.dir == dir)
+		while mine.size() >= int(spec.max_alive):
+			var old: Dictionary = mine.pop_front()
+			if old.node:
+				old.node.queue_free()
+			live.erase(old)
+	var s := {"spec": spec, "shape": spec.shape, "owner": owner, "target": target, "fighter": fighter,
+		"kind": kind, "dir": dir, "yaw": yaw, "t": 0.0, "life": spec.life, "delay": spec.get("delay", 0.0),
+		"r": spec.radius, "pos": hand, "vel": Vector3(), "node": null, "side": Vector3()}
+	match spec.shape:
+		"ball":
+			if spec.get("aim", "") == "down":
+				s.pos = owner.pos + Vector3(0, 0.6, 0) + fwd * 0.3
+				s.vel = Vector3(0, -spec.speed, 0)
+			else:                                    # fixed launch angle above the horizon, in your facing
+				var a := deg_to_rad(spec.angle)
+				s.vel = (fwd * cos(a) + Vector3.UP * sin(a)) * spec.speed
+		"wave":
+			var aimv := Basis.from_euler(Vector3(pitch, yaw, 0)) * Vector3(0, 0, -1)
+			s.vel = aimv * spec.speed
+			s.side = right
+		"grab":                                        # the stage right under the target
+			s.ground = _ground_y(target.pos) if target else NAN
+			if is_nan(s.ground):
+				s.ground = owner.pos.y                 # no stage under them right now (may change before it erupts)
+				s.no_ground = true
+			s.pos = Vector3(target.pos.x if target else hand.x, s.ground, target.pos.z if target else hand.z)
+			s.base = s.pos
+		"burst":
+			if spec.has("dist"):                       # out along your aim (ARCANE POP)
+				s.pos = owner.pos + Vector3(0, Tune.EYE, 0) + look * spec.dist
+			else:                                      # above your head (MANA BURST)
+				s.pos = owner.pos + Vector3(0, spec.up, 0) + fwd * spec.get("ahead", 0.0)
+		"icicles":
+			s.pos = owner.pos + fwd * spec.ahead      # on the ground in front of you
+		"stream", "orb", "homing":
+			s.vel = look * spec.speed
+			s.pos += look * spec.get("lead", 0.0)        # appear a little way out, not in your face
+	s.base = s.pos
+	s.node = _make_visual(s)
+	live.append(s)
+
+
+func tick(dt: float) -> void:
+	for i in range(live.size() - 1, -1, -1):
+		var s: Dictionary = live[i]
+		s.t += dt
+		if s.shape == "grab":
+			_tick_grab(s, i)
+			continue
+		if s.t < s.delay:
+			_update_visual(s)
+			continue
+		var age: float = s.t - s.delay
+		if s.get("steer_wait", 0.0) > 0.0:
+			s.steer_wait -= dt                         # just bounced: fly straight for a moment
+		elif s.shape == "homing" and s.target:        # turn toward their chest, but only so fast
+			var want: Vector3 = (s.target.pos + Vector3(0, 1.0, 0) - s.pos).normalized()
+			var cur: Vector3 = s.vel.normalized()
+			var ang := cur.angle_to(want)
+			if ang > 0.0001:
+				# rotate toward the target about the axis between them; if the target is (nearly) straight
+				# behind, that axis is undefined, so turn sideways (about "up") instead of diving into the floor
+				var axis := cur.cross(want)
+				if axis.length() < 0.05:
+					axis = Vector3.UP
+				cur = cur.rotated(axis.normalized(), minf(ang, s.spec.turn * dt)).normalized()
+			s.vel = cur * s.spec.speed
+		if s.shape in ["ball", "stream", "orb", "homing"]:
+			var before: Vector3 = s.pos
+			s.pos += s.vel * dt
+			if s.spec.get("bounces", 0) > s.get("bounced", 0):
+				var top := _ground_under(before, s.pos)
+				if not is_nan(top):                    # rebound off the floor
+					s.bounced = s.get("bounced", 0) + 1
+					s.pos.y = top + 0.05
+					s.vel.y = absf(s.vel.y)
+					s.steer_wait = 0.25
+		elif s.shape == "wave":
+			s.base += s.vel * dt                    # the wave ripples side to side as it travels
+			s.pos = s.base + s.side * sin(age * 22.0) * s.spec.wobble
+		var done: bool = age >= s.life or _in_solid(s.pos) and s.shape != "icicles"
+		if not done and not s.get("spent", false) and _touches(s, s.target):
+			s.spent = true
+			var tgt: Body = s.target
+			var kyaw: float = s.yaw
+			if s.spec.get("kb_travel", false) and Vector2(s.vel.x, s.vel.z).length() > 0.01:
+				kyaw = atan2(-s.vel.x, -s.vel.z)        # knocked along the way the spell was flying
+			var kb := Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter)
+			var m := Combat.move(s.fighter, s.kind, s.dir)
+			hit.emit(kb, Combat.is_special(s.kind), float(m.dmg), Combat.move_name(s.kind, s.dir, s.fighter))
+			struck.emit(tgt, kb, Combat.is_special(s.kind), float(m.dmg))
+			if s.shape != "icicles" and s.shape != "burst":
+				done = true                       # a flying spell stops on the hit
+		_update_visual(s)
+		if done:
+			if s.node:
+				s.node.queue_free()
+			live.remove_at(i)
+
+
+## The hand: closes on whoever is in reach during its short window, then holds them.
+func _tick_grab(s: Dictionary, i: int) -> void:
+	var age: float = s.t - s.delay
+	var tgt: Body = s.target
+	var done := false
+	if not s.get("holding", false) and s.owner.hitstun > 0.0:
+		done = true                                # the Wizard got hit during the startup: the hand fizzles
+	elif age < s.spec.rise and not s.get("holding", false):
+		# the mark (and the rising hand) follow them across the stage until the hand closes
+		var g := _ground_y(tgt.pos)
+		s.no_ground = is_nan(g)
+		if not s.no_ground:
+			s.ground = g
+			s.base = Vector3(tgt.pos.x, g, tgt.pos.z)
+		s.pos = s.base
+	elif not s.get("holding", false):
+		var erupted: bool = age >= s.spec.rise
+		if s.get("no_ground", false):
+			done = true                            # nothing under them when it erupts: fizzle
+		elif erupted and age <= s.spec.rise + s.life and _in_column(s, tgt):
+			s.holding = true                       # caught
+			tgt.held_t = s.spec.hold
+			tgt.held_pos = tgt.pos
+			tgt.vel = Vector3()
+			tgt.hitstun = 0.0
+			s.hold_start = age
+			grabbed.emit(tgt)
+		elif age > s.spec.rise + s.life:
+			done = true                            # erupted under empty air: a whiff
+	else:
+		s.pos = tgt.pos + Vector3(0, 1.0, 0)       # the hand stays wrapped around their chest
+		if s.owner.hitstun > 0.0:                  # the grabber got hit: the grip breaks
+			tgt.held_t = 0.0
+			done = true
+		elif tgt.held_t <= 0.0:                    # thrown, hit out of it, or time ran out
+			done = true
+	_update_visual(s)
+	if done:
+		if s.node:
+			s.node.queue_free()
+		live.remove_at(i)
+
+
+## A pillar of reach above the mark: still over it (within radius), and between the stage and `reach` up.
+func _in_column(s: Dictionary, tgt: Body) -> bool:
+	if tgt == null or tgt.invuln > 0.0:
+		return false
+	var hd := Vector2(tgt.pos.x - s.base.x, tgt.pos.z - s.base.z).length()
+	return hd <= s.r + BODY_R and tgt.pos.y >= s.ground - 0.3 and tgt.pos.y <= s.ground + s.spec.reach
+
+
+## Top of the highest platform under point `p` (at or below it), or NAN if there's only sky below.
+func _ground_y(p: Vector3) -> float:
+	var best := NAN
+	for pl: Phys.Plat in platforms:
+		if p.x > pl.min.x and p.x < pl.max.x and p.z > pl.min.z and p.z < pl.max.z and pl.max.y <= p.y + 0.05:
+			if is_nan(best) or pl.max.y > best:
+				best = pl.max.y
+	return best
+
+
+## Is `owner` holding someone right now?
+func holding(owner: Body) -> bool:
+	for s in live:
+		if s.owner == owner and s.get("holding", false) and s.target.held_t > 0.0:
+			return true
+	return false
+
+
+## Throw whoever `owner` is holding, in drag direction `dir` (relative to `yaw`).
+func throw(owner: Body, dir: String, yaw: float) -> void:
+	for i in range(live.size() - 1, -1, -1):
+		var s: Dictionary = live[i]
+		if s.owner == owner and s.get("holding", false):
+			var tgt: Body = s.target
+			tgt.held_t = 0.0
+			tgt.grounded = false
+			var kb := Combat.apply_hit(tgt, "throw", dir, yaw, s.fighter)
+			var m := Combat.move(s.fighter, "throw", dir)
+			hit.emit(kb, true, float(m.dmg), Combat.move_name("throw", dir, s.fighter))
+			struck.emit(tgt, kb, true, float(m.dmg))
+			if s.node:
+				s.node.queue_free()
+			live.remove_at(i)
+			return
+
+
+func _touches(s: Dictionary, tgt: Body) -> bool:
+	if tgt == null or tgt.invuln > 0.0:
+		return false
+	var p: Vector3 = s.pos
+	if s.shape == "icicles":                    # a column of ice: radius around the spot, up to its height
+		var hd := Vector2(tgt.pos.x - p.x, tgt.pos.z - p.z).length()
+		return hd <= s.r + BODY_R and tgt.pos.y > p.y - Tune.HEIGHT and tgt.pos.y < p.y + s.spec.height
+	# a sphere vs the fighter's capsule
+	var closest := Vector3(tgt.pos.x, clampf(p.y, tgt.pos.y, tgt.pos.y + Tune.HEIGHT), tgt.pos.z)
+	return p.distance_to(closest) <= s.r + BODY_R
+
+
+## The floor height if moving from `a` to `b` hit the top of a platform (or ended inside a solid one), else NAN.
+func _ground_under(a: Vector3, b: Vector3) -> float:
+	for pl: Phys.Plat in platforms:
+		var in_xz := b.x > pl.min.x and b.x < pl.max.x and b.z > pl.min.z and b.z < pl.max.z
+		if not in_xz:
+			continue
+		if a.y >= pl.max.y and b.y < pl.max.y:
+			return pl.max.y                          # crossed the top surface going down
+		if not pl.soft and b.y < pl.max.y and b.y > pl.min.y:
+			return pl.max.y                          # ended up inside a solid platform
+	return NAN
+
+
+func _in_solid(p: Vector3) -> bool:
+	for pl: Phys.Plat in platforms:
+		if not pl.soft and p.x > pl.min.x and p.x < pl.max.x and p.y > pl.min.y and p.y < pl.max.y \
+				and p.z > pl.min.z and p.z < pl.max.z:
+			return true
+	return false
+
+
+# ---------- looks ----------
+
+func _glow_mat(c: String, alpha := 0.9, additive := true) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(c, alpha)
+	if additive:
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD   # fire and mana add light, so they glow instead of tinting
+	m.no_depth_test = false
+	return m
+
+
+func _make_visual(s: Dictionary) -> Node3D:
+	if not is_inside_tree():
+		return null                              # headless tests: no visuals
+	var root := Node3D.new()
+	add_child(root)
+	var color: String = s.spec.get("color", "#ffffff")
+	match s.shape:
+		"stream":                                   # a jet: a stretched glowing droplet
+			var jet := MeshInstance3D.new()
+			var cm := CapsuleMesh.new()
+			cm.radius = s.r * 0.55
+			cm.height = 1.6
+			jet.mesh = cm
+			jet.material_override = _glow_mat(color, 0.75)
+			jet.rotation.x = -PI / 2
+			root.add_child(jet)
+		"orb":                                      # thunder: a bright core inside a crackling shell
+			var core := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = s.r * 0.45
+			sm.height = s.r * 0.9
+			core.mesh = sm
+			core.material_override = _glow_mat("#ffffff", 0.95)
+			root.add_child(core)
+			for k in 3:
+				var shell := MeshInstance3D.new()
+				var shm := SphereMesh.new()
+				shm.radius = s.r * (0.75 + k * 0.15)
+				shm.height = shm.radius * 2
+				shell.mesh = shm
+				shell.material_override = _glow_mat(color if k != 1 else "#fff27a", 0.35 - k * 0.08)
+				root.add_child(shell)
+		"homing":                                   # a violet dart with a glowing head
+			var head := MeshInstance3D.new()
+			var hs := SphereMesh.new()
+			hs.radius = s.r * 0.5
+			hs.height = s.r
+			head.mesh = hs
+			head.material_override = _glow_mat("#ffffff", 0.95)
+			root.add_child(head)
+			var tail := MeshInstance3D.new()
+			var tm := CylinderMesh.new()
+			tm.top_radius = s.r * 0.45
+			tm.bottom_radius = 0.0
+			tm.height = 0.9
+			tail.mesh = tm
+			tail.material_override = _glow_mat(color, 0.7)
+			tail.rotation.x = PI / 2
+			tail.position.z = 0.45
+			root.add_child(tail)
+		"grab":
+			var hand := Node3D.new()
+			hand.name = "Hand"
+			root.add_child(hand)
+			var mat := _glow_mat(color, 0.6)
+			var palm := MeshInstance3D.new()
+			var pm := BoxMesh.new()
+			pm.size = Vector3(0.75, 0.16, 0.65)
+			palm.mesh = pm
+			palm.material_override = mat
+			hand.add_child(palm)
+			for k in 4:                                # fingers, hinged at the palm's far edge
+				var hinge := Node3D.new()
+				hinge.name = "F%d" % k
+				hinge.position = Vector3(-0.27 + k * 0.18, 0, -0.32)
+				hand.add_child(hinge)
+				var f := MeshInstance3D.new()
+				var fm := BoxMesh.new()
+				fm.size = Vector3(0.13, 0.13, 0.5)
+				f.mesh = fm
+				f.material_override = mat
+				f.position.z = -0.25
+				hinge.add_child(f)
+			var th := Node3D.new()                     # thumb
+			th.name = "F4"
+			th.position = Vector3(0.38, 0, 0.05)
+			th.rotation.y = -0.9
+			hand.add_child(th)
+			var tf := MeshInstance3D.new()
+			var tm := BoxMesh.new()
+			tm.size = Vector3(0.14, 0.14, 0.42)
+			tf.mesh = tm
+			tf.material_override = mat
+			tf.position.z = -0.21
+			th.add_child(tf)
+			hand.rotation = Vector3(-PI / 2, s.yaw, 0)  # palm faces you, fingers up
+			var arm := MeshInstance3D.new()            # the ghostly arm reaching up out of the stage
+			arm.name = "Arm"
+			var am := CylinderMesh.new()
+			am.top_radius = 0.22
+			am.bottom_radius = 0.32
+			am.height = 1.0
+			arm.mesh = am
+			arm.material_override = _glow_mat(color, 0.35)
+			root.add_child(arm)
+			var mark := MeshInstance3D.new()           # the mark on the floor: "it's coming from here"
+			mark.name = "Mark"
+			var mm := CylinderMesh.new()
+			mm.top_radius = s.r + 0.3
+			mm.bottom_radius = s.r + 0.3
+			mm.height = 0.03
+			mark.mesh = mm
+			mark.material_override = _glow_mat(color, 0.6)
+			root.add_child(mark)
+		"ball", "burst":
+			var core := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = s.r * 0.6
+			sm.height = s.r * 1.2
+			core.mesh = sm
+			core.material_override = _glow_mat("#fff3d0" if s.shape == "ball" else color, 0.95)
+			root.add_child(core)
+			var halo := MeshInstance3D.new()
+			var hm := SphereMesh.new()
+			hm.radius = s.r
+			hm.height = s.r * 2
+			halo.mesh = hm
+			halo.material_override = _glow_mat(color, 0.45)
+			root.add_child(halo)
+		"wave":
+			for k in 3:                            # three overlapping flame tongues
+				var f := MeshInstance3D.new()
+				var fm := SphereMesh.new()
+				fm.radius = s.r * (1.0 - k * 0.22)
+				fm.height = s.r * 0.9
+				f.mesh = fm
+				f.material_override = _glow_mat(["#ff5a1a", "#ff9a3c", "#ffe08a"][k], 0.55 + k * 0.15)
+				f.position.z = k * 0.25
+				root.add_child(f)
+			root.rotation.y = s.yaw
+		"icicles":
+			for k in 7:                            # a ring of ice spikes plus one in the middle
+				var ice := MeshInstance3D.new()
+				var cm := CylinderMesh.new()
+				cm.top_radius = 0.0
+				cm.bottom_radius = 0.16 if k > 0 else 0.24
+				cm.height = s.spec.height * (0.75 + 0.25 * float(k % 3) / 2.0) if k > 0 else s.spec.height
+				cm.radial_segments = 6
+				ice.mesh = cm
+				ice.material_override = _glow_mat("#bfe9ff", 0.9, false)
+				var a := k * TAU / 6.0
+				ice.position = Vector3(cos(a), 0, sin(a)) * (s.r * 0.6 if k > 0 else 0.0) + Vector3(0, cm.height / 2, 0)
+				ice.rotation = Vector3(sin(a) * 0.25, 0, -cos(a) * 0.25) if k > 0 else Vector3.ZERO
+				root.add_child(ice)
+	root.position = s.pos
+	return root
+
+
+func _update_visual(s: Dictionary) -> void:
+	var n: Node3D = s.node
+	if n == null:
+		return
+	n.position = s.pos
+	var age: float = s.t - s.delay
+	match s.shape:
+		"icicles":                                 # rise out of the ground fast, then sink and fade
+			var rise := clampf(age / 0.06, 0.0, 1.0) if age >= 0.0 else 0.0
+			var fade := clampf((s.life - age) / 0.1, 0.0, 1.0)
+			n.scale = Vector3(1, maxf(0.01, rise * fade), 1)
+		"burst":
+			var k := clampf(age / s.life, 0.0, 1.0)
+			n.scale = Vector3.ONE * (0.4 + k * 0.9)
+		"grab":                                    # mark on the floor, then erupt up to them, open, clench
+			n.position = s.base                    # everything is drawn relative to the floor mark
+			var hand: Node3D = n.get_node("Hand")
+			var arm: MeshInstance3D = n.get_node("Arm")
+			var mark: MeshInstance3D = n.get_node("Mark")
+			var up_to: float = clampf((s.target.pos.y if s.target else s.base.y) + 1.0 - s.base.y, 1.0, s.spec.reach)
+			if s.get("holding", false):
+				up_to = s.target.pos.y + 1.0 - s.base.y
+			var rise := clampf(age / s.spec.rise, 0.0, 1.0) if age >= 0.0 else 0.0
+			var h := up_to * rise
+			mark.visible = age < s.spec.rise + 0.05
+			mark.scale = Vector3.ONE * (0.6 + 0.4 * clampf(s.t / s.delay, 0.0, 1.0)) if s.delay > 0.0 else Vector3.ONE
+			arm.visible = rise > 0.0
+			arm.scale = Vector3(1, maxf(0.01, h), 1)
+			arm.position.y = h / 2.0
+			hand.visible = rise > 0.0
+			hand.position = Vector3(0, h - 0.35, 0)   # wraps around their middle
+			hand.scale = Vector3.ONE * 1.7             # bigger than they are, so it visibly grips them
+			var curl := 0.0
+			if s.get("holding", false):
+				curl = 1.1                             # clenched around them
+			elif age >= s.spec.rise:
+				curl = clampf((age - s.spec.rise) / s.life, 0.0, 1.0) * 1.3   # closing on empty air
+			for k in 5:
+				var f: Node3D = hand.get_node("F%d" % k)
+				f.rotation.x = curl if k < 4 else 0.0
+				if k == 4:
+					f.rotation.z = curl * 0.6
+			n.scale = Vector3.ONE
+		"stream", "homing":                        # point along the way it's flying
+			if s.vel.length() > 0.01:
+				n.look_at(s.pos + s.vel, Vector3.UP if absf(s.vel.normalized().y) < 0.99 else Vector3.FORWARD)
+			n.scale = Vector3.ONE * clampf(age / 0.06, 0.3, 1.0)
+		"orb":                                     # crackle: jittery size, fades in its last half-second
+			n.scale = Vector3.ONE * (0.9 + randf() * 0.25) * clampf((s.life - age) / 0.5, 0.2, 1.0) \
+				* clampf(age / 0.25, 0.15, 1.0)            # grows in as it forms
+		"wave":                                    # grows as it leaves your hand, flattened into a sheet of flame
+			var g := clampf(age / 0.12, 0.25, 1.0)
+			n.scale = Vector3(g, g * 0.55, g) * (1.0 + sin(s.t * 40.0) * 0.08)
+		_:                                         # grows as it leaves your hand, with a little flicker
+			n.scale = Vector3.ONE * clampf(age / 0.08, 0.3, 1.0) * (1.0 + sin(s.t * 40.0) * 0.08)

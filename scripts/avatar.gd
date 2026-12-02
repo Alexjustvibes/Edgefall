@@ -1,0 +1,135 @@
+extends Node3D
+## What the OTHER player sees of you in split screen: a full body (hammer fighter or robed Wizard),
+## your weapon swinging through the same poses as your attacks, a hit flash, and your damage %.
+## Lives on its own render layer so your own camera never draws it (you see your hands instead).
+
+var player: Node                  # the player this avatar shows
+var layer_bits := 1
+var _fighter := ""
+var _pivot: Node3D
+var _glow: StandardMaterial3D
+var _body_mat: StandardMaterial3D
+var _label: Label3D
+var _flash := 0.0
+
+
+func follow(p: Node, bits: int) -> void:
+	player = p
+	layer_bits = bits
+	_rebuild()
+
+
+func _mat(c: String, rough := 0.7, metal := 0.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(c)
+	m.roughness = rough
+	m.metallic = metal
+	return m
+
+
+func _mesh(parent: Node3D, mesh: Mesh, m: Material, at: Vector3, rot := Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = m
+	mi.position = at
+	mi.rotation = rot
+	mi.layers = layer_bits
+	parent.add_child(mi)
+	return mi
+
+
+func _cyl(top: float, bottom: float, h: float) -> CylinderMesh:
+	var c := CylinderMesh.new()
+	c.top_radius = top
+	c.bottom_radius = bottom
+	c.height = h
+	return c
+
+
+func _rebuild() -> void:
+	for c in get_children():
+		c.free()
+	_fighter = player.fighter
+	var wizard := _fighter == "wizard"
+	_body_mat = _mat("#5a3f9e" if wizard else "#d9534f", 0.8)
+	_body_mat.emission_enabled = true
+	_body_mat.emission = Color.BLACK
+	if wizard:                                       # a robe: wider at the hem
+		_mesh(self, _cyl(0.33, 0.48, 1.8), _body_mat, Vector3(0, 0.9, 0))
+	else:
+		_mesh(self, _cyl(0.4, 0.4, 1.8), _body_mat, Vector3(0, 0.9, 0))
+	var head := SphereMesh.new()
+	head.radius = 0.3
+	head.height = 0.6
+	_mesh(self, head, _mat("#e8d6c8", 0.8), Vector3(0, 2.05, 0))
+	if wizard:                                       # a pointed hat
+		_mesh(self, _cyl(0.0, 0.36, 0.7), _mat("#3d2f73", 0.9), Vector3(0, 2.55, 0))
+	var visor := BoxMesh.new()                       # shows which way they face (−z)
+	visor.size = Vector3(0.42, 0.1, 0.12)
+	var vm := _mat("#111111", 0.5)
+	_mesh(self, visor, vm, Vector3(0, 2.08, -0.25))
+	_pivot = Node3D.new()
+	_pivot.position = Vector3(0.5, 1.3, -0.1)
+	add_child(_pivot)
+	_glow = _mat("#a8dcff" if wizard else "#9aa3b0", 0.4, 0.0 if wizard else 0.5)
+	_glow.emission_enabled = true
+	_glow.emission = Color.BLACK
+	if wizard:                                       # a wand with a glowing tip
+		_mesh(_pivot, _cyl(0.015, 0.025, 0.7), _mat("#4a3322", 0.6), Vector3(0, 0, -0.35), Vector3(PI / 2, 0, 0))
+		var tip := SphereMesh.new()
+		tip.radius = 0.06
+		tip.height = 0.12
+		_mesh(_pivot, tip, _glow, Vector3(0, 0, -0.72))
+	else:                                            # the warhammer
+		_mesh(_pivot, _cyl(0.04, 0.045, 1.1), _mat("#6b4f36", 0.8), Vector3(0, 0, -0.55), Vector3(PI / 2, 0, 0))
+		var hb := BoxMesh.new()
+		hb.size = Vector3(0.36, 0.22, 0.22)
+		_mesh(_pivot, hb, _glow, Vector3(0, 0, -1.05))
+	_label = Label3D.new()                           # floating damage %
+	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_label.no_depth_test = true
+	_label.font_size = 84
+	_label.pixel_size = 0.006
+	_label.outline_size = 14
+	_label.outline_modulate = Color(0, 0, 0, 0.65)
+	_label.position = Vector3(0, 2.9 if wizard else 2.4, 0)
+	_label.layers = layer_bits
+	add_child(_label)
+
+
+func flash(special: bool) -> void:
+	_flash = 0.35 if special else 0.18
+	_body_mat.emission = Color("#ff6a00") if special else Color.WHITE
+
+
+func _process(dt: float) -> void:
+	if player == null:
+		return
+	if player.fighter != _fighter:
+		_rebuild()
+	var b: Body = player.b
+	position = player._prev_pos.lerp(b.pos, Engine.get_physics_interpolation_fraction())
+	var wobble := sin(Time.get_ticks_msec() / 40.0) * 0.25 if b.hitstun > 0.0 else 0.0   # wobble while stunned
+	rotation = Vector3(0, player.yaw, wobble)
+	if _flash > 0.0:
+		_flash -= dt
+		if _flash <= 0.0:
+			_body_mat.emission = Color.BLACK
+	_label.text = "%d%%" % roundi(b.damage)
+	_label.modulate = preload("res://scripts/hud.gd").heat_color(b.damage)
+	# the weapon swings through the same poses as the attack being made
+	var sw: Dictionary = player.swing
+	var rest := {"x": -0.5, "y": 0.0, "z": 0.0, "push": 0.0}
+	var p := rest
+	if sw.phase != "idle":
+		var A := Combat.timing(player.fighter, sw.kind, sw.dir) if sw.kind != "throw" else {"windup": 0.1, "active": 0.1, "recover": 0.2}
+		var w: Dictionary = Combat.POSES[sw.dir][0]
+		var e: Dictionary = Combat.POSES[sw.dir][1]
+		if sw.phase == "windup": p = Combat.lerp_pose(rest, w, Combat.ease_out(minf(1.0, sw.t / maxf(0.01, A.windup))))
+		elif sw.phase == "active": p = Combat.lerp_pose(w, e, Combat.ease_out(minf(1.0, sw.t / maxf(0.01, A.active))))
+		elif sw.phase == "recover": p = Combat.lerp_pose(e, rest, Combat.ease_out(minf(1.0, sw.t / maxf(0.01, A.recover))))
+	_pivot.rotation = Vector3(p.x, p.y, p.z)
+	_pivot.position.z = -0.1 - p.push
+	var glow: bool = sw.phase == "windup" or sw.phase == "active"
+	var hot := Color("#5ab8ff") if _fighter == "wizard" and Combat.is_special(sw.kind) else Color("#ff5a00")
+	_glow.emission = hot if glow else Color.BLACK

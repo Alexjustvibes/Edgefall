@@ -1,0 +1,131 @@
+class_name Rigs
+## First-person rigs (what you see of yourself). Each returns:
+##   {root, pivot (the attack hand), base_z, glow (material that lights up on swings),
+##    wand_pivot, wand_base_z, wand_glow, dagger, tome}   (wizard-only keys are null for the hammer)
+
+
+static func build(fighter: String, cam: Node3D) -> Dictionary:
+	return build_wizard(cam) if fighter == "wizard" else build_hammer(cam)
+
+
+static func _mat(c: String, rough := 0.7, metal := 0.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(c)
+	m.roughness = rough
+	m.metallic = metal
+	return m
+
+
+static func _glow_mat(c: String, rough := 0.35, metal := 0.6) -> StandardMaterial3D:
+	var m := _mat(c, rough, metal)
+	m.emission_enabled = true
+	m.emission = Color.BLACK
+	return m
+
+
+static func _mesh(parent: Node3D, mesh: Mesh, m: Material, at: Vector3, rot := Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = m
+	mi.position = at
+	mi.rotation = rot
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+static func _box(x: float, y: float, z: float) -> BoxMesh:
+	var b := BoxMesh.new()
+	b.size = Vector3(x, y, z)
+	return b
+
+
+static func _cyl(top: float, bottom: float, h: float, sides := 10) -> CylinderMesh:
+	var c := CylinderMesh.new()
+	c.top_radius = top
+	c.bottom_radius = bottom
+	c.height = h
+	c.radial_segments = sides
+	return c
+
+
+## The original warhammer, exactly as before.
+static func build_hammer(cam: Node3D) -> Dictionary:
+	var pivot := Node3D.new()
+	pivot.position = Vector3(0.15, -0.45, -0.25)
+	cam.add_child(pivot)
+	_mesh(pivot, _cyl(0.035, 0.04, 1.1), _mat("#8a6a4a"), Vector3(0, 0, -0.55), Vector3(PI / 2, 0, 0))
+	var glow := _glow_mat("#b8c2d0")
+	_mesh(pivot, _box(0.34, 0.2, 0.2), glow, Vector3(0, 0, -1.05))
+	return {"root": pivot, "pivot": pivot, "base_z": -0.25, "glow": glow,
+		"wand_pivot": null, "wand_base_z": 0.0, "wand_glow": null, "dagger": null, "tome": null}
+
+
+## The Wizard-Ranger: a robed left hand holding a curved dagger (or a tome), and a wand in the right.
+static func build_wizard(cam: Node3D) -> Dictionary:
+	var root := Node3D.new()
+	cam.add_child(root)
+	var robe := _mat("#3d2f73", 0.9)
+	var skin := _mat("#e2b48f", 0.8)
+
+	# --- left hand: sleeve, hand, and its two tools ---
+	var pivot := Node3D.new()
+	pivot.position = Vector3(-0.24, -0.26, -0.3)
+	root.add_child(pivot)
+	_mesh(pivot, _cyl(0.05, 0.065, 0.24), robe, Vector3(0.02, -0.02, 0.08), Vector3(PI / 2, 0, 0))   # sleeve
+	_mesh(pivot, _box(0.09, 0.05, 0.11), skin, Vector3(0, 0, -0.08))                                # palm
+	for i in 4:                                                                                      # fingers curled round the grip
+		_mesh(pivot, _box(0.018, 0.03, 0.05), skin, Vector3(-0.03 + i * 0.02, 0.025, -0.13), Vector3(0.6, 0, 0))
+	_mesh(pivot, _box(0.022, 0.025, 0.06), skin, Vector3(0.05, 0.01, -0.1), Vector3(0, -0.5, 0))   # thumb
+
+	# curved dagger: a dark grip, a brass guard, and a blade built from segments that bend upward
+	var dagger := Node3D.new()
+	dagger.position = Vector3(0, 0.01, -0.12)
+	pivot.add_child(dagger)
+	_mesh(dagger, _cyl(0.016, 0.018, 0.1, 8), _mat("#2b1d14", 0.8), Vector3(0, 0, 0.02), Vector3(PI / 2, 0, 0))
+	_mesh(dagger, _box(0.09, 0.018, 0.02), _mat("#c9a03a", 0.4, 0.8), Vector3(0, 0, -0.04))
+	var steel := _glow_mat("#d7dde6", 0.25, 0.85)
+	var seg_len := 0.07
+	var p := Vector3(0, 0, -0.05)
+	var bend := 0.0
+	for i in 4:
+		var w := 0.034 - i * 0.006
+		var seg := _mesh(dagger, _box(0.008, w, seg_len), steel, Vector3.ZERO, Vector3(bend, 0, 0))
+		var dir := Vector3(0, sin(bend), -cos(bend))
+		seg.position = p + dir * seg_len * 0.5
+		p += dir * seg_len
+		bend += 0.16                    # each segment tilts up a little more: a curved blade
+	_mesh(dagger, _sphere(0.006), steel, p)   # tip
+
+	# spell tome: leather covers, gold band, pages
+	var tome := Node3D.new()
+	tome.position = Vector3(0, 0.02, -0.15)
+	tome.scale = Vector3(0.75, 0.75, 0.75)
+	tome.visible = false
+	pivot.add_child(tome)
+	_mesh(tome, _box(0.22, 0.06, 0.28), _mat("#6b2a1f", 0.85), Vector3.ZERO)
+	_mesh(tome, _box(0.2, 0.045, 0.265), _mat("#efe3c2", 0.95), Vector3(0.012, 0, 0))
+	_mesh(tome, _box(0.225, 0.065, 0.03), _mat("#c9a03a", 0.4, 0.8), Vector3(0, 0, -0.06))
+	var sigil := _glow_mat("#8fd0ff", 0.4, 0.0)
+	_mesh(tome, _box(0.06, 0.066, 0.06), sigil, Vector3(0, 0, 0.06))
+
+	# --- right hand: the wand ---
+	var wand_pivot := Node3D.new()
+	wand_pivot.position = Vector3(0.23, -0.27, -0.3)
+	root.add_child(wand_pivot)
+	_mesh(wand_pivot, _cyl(0.05, 0.065, 0.24), robe, Vector3(-0.02, -0.02, 0.08), Vector3(PI / 2, 0, 0))
+	_mesh(wand_pivot, _box(0.09, 0.05, 0.11), skin, Vector3(0, 0, -0.08))
+	_mesh(wand_pivot, _cyl(0.008, 0.016, 0.42, 8), _mat("#4a3322", 0.6), Vector3(0, 0.03, -0.28), Vector3(PI / 2 - 0.12, 0, 0))
+	var wand_glow := _glow_mat("#a8dcff", 0.2, 0.0)
+	_mesh(wand_pivot, _sphere(0.022), wand_glow, Vector3(0, 0.055, -0.49))
+	return {"root": root, "pivot": pivot, "base_z": -0.3, "glow": steel,
+		"wand_pivot": wand_pivot, "wand_base_z": -0.3, "wand_glow": wand_glow, "dagger": dagger, "tome": tome}
+
+
+static func _sphere(r: float) -> SphereMesh:
+	var s := SphereMesh.new()
+	s.radius = r
+	s.height = r * 2
+	s.radial_segments = 10
+	s.rings = 6
+	return s
