@@ -11,7 +11,42 @@ static func build(fighter: String, cam: Node3D) -> Dictionary:
 		return build_spiderguy(cam)
 	if fighter == "captain":
 		return build_captain(cam)
+	if fighter == "cube":
+		return build_cube(cam)
 	return build_wizard(cam) if fighter == "wizard" else build_hammer(cam)
+
+
+## CUBE GUY: chunky square mustard sleeves and stone-grey block fists, all plain boxes. The right fist holds the
+## CHIPPER, a stubby one-sided stone wedge on a short handle, whose edge glows on swings and builds.
+static func build_cube(cam: Node3D) -> Dictionary:
+	var root := Node3D.new()
+	cam.add_child(root)
+	var sleeve := _mat(Fighters.CUBE_MUSTARD, 0.9)
+	var fist := _mat(Fighters.CUBE_STONE, 0.95)
+	var cuff := _mat(Fighters.CUBE_MUSTARD, 0.9)
+	cuff.albedo_color = Color(Fighters.CUBE_MUSTARD).darkened(0.3)
+
+	var pivot := Node3D.new()                                   # left: the punching fist
+	pivot.position = Vector3(-0.24, -0.27, -0.3)
+	root.add_child(pivot)
+	_mesh(pivot, _box(0.12, 0.12, 0.26), sleeve, Vector3(0.01, -0.02, 0.08))      # square sleeve
+	_mesh(pivot, _box(0.125, 0.03, 0.03), cuff, Vector3(0.01, 0.035, -0.04))       # cuff line
+	_mesh(pivot, _box(0.11, 0.11, 0.12), fist, Vector3(0, 0, -0.1))               # block fist
+	var glow := _glow_mat(Fighters.CUBE_STONE, 0.9, 0.0)           # the knuckle face lights up on swings
+	_mesh(pivot, _box(0.112, 0.06, 0.006), glow, Vector3(0, 0.0, -0.163))
+
+	var tool := Node3D.new()                                    # right: the CHIPPER
+	tool.position = Vector3(0.23, -0.28, -0.3)
+	root.add_child(tool)
+	_mesh(tool, _box(0.12, 0.12, 0.26), sleeve, Vector3(-0.01, -0.02, 0.08))
+	_mesh(tool, _box(0.125, 0.03, 0.03), cuff, Vector3(-0.01, 0.035, -0.04))
+	_mesh(tool, _box(0.11, 0.11, 0.12), fist, Vector3(0, 0, -0.1))
+	_mesh(tool, _box(0.035, 0.22, 0.035), _mat("#8a6a4a", 0.9), Vector3(0, 0.1, -0.1))   # short handle
+	_mesh(tool, _box(0.05, 0.08, 0.16), _mat("#6b7480", 0.7, 0.2), Vector3(0, 0.22, -0.16))   # the stone wedge
+	var edge := _glow_mat("#ffd27a", 0.3, 0.0)                    # its cutting edge: glows on specials
+	_mesh(tool, _box(0.052, 0.02, 0.02), edge, Vector3(0, 0.22, -0.245))
+	return {"root": root, "pivot": pivot, "base_z": -0.3, "glow": glow,
+		"wand_pivot": tool, "wand_base_z": -0.3, "wand_glow": edge, "dagger": null, "tome": null}
 
 
 ## SPIDER-GUY: charcoal sleeves, teal gloves with dark knuckle plates. The right wrist carries a compact silk

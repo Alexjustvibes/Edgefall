@@ -9,13 +9,14 @@ class_name Fighters
 ##   tool   = which prop the left hand shows: "dagger" | "tome" | "palm"
 ##   todo   = "MQ2"/"MQ3"/… : the move is named and animates, but doesn't hit until that checkpoint
 
-const ORDER := ["hammer", "wizard", "bender", "spiderguy", "captain"]
+const ORDER := ["hammer", "wizard", "bender", "spiderguy", "captain", "cube"]
 
 # Movement stats per fighter (anything not listed uses the hammer's numbers in Tune).
 # The Bender's wind gives him a little more air control (AIR_ACCEL is 22 for everyone else).
 # SPIDER-GUY is quick on his feet and steers hard in the air. MASTER CAPTAIN GUY is heavy: a bit slower.
+# CUBE GUY is a middleweight: a touch slower than the hammer on his feet.
 const STATS := {"bender": {"air_accel": 26.0}, "spiderguy": {"walk": 8.6, "sprint": 12.6, "air_accel": 30.0},
-	"captain": {"walk": 7.6, "sprint": 11.4, "air_accel": 20.0}}
+	"captain": {"walk": 7.6, "sprint": 11.4, "air_accel": 20.0}, "cube": {"walk": 7.8, "sprint": 11.8, "air_accel": 21.0}}
 
 # name = menus and results, short = tight HUD spots
 const INFO := {
@@ -27,6 +28,8 @@ const INFO := {
 		"blurb": "A light, quick acrobat with silk lines: snare, reel them in, zip to the ledge. A hunch warns him of hits."},
 	"captain": {"name": "MASTER CAPTAIN GUY", "short": "CAPTAIN",
 		"blurb": "An armored super-soldier: burst carbine, charged arc pistol, grenades, an arc blade. A barrier soaks hits."},
+	"cube": {"name": "CUBE GUY", "short": "CUBE",
+		"blurb": "A blocky builder-brawler: places solid cubes for cover and footing, burrows, and drops like a ton of bricks."},
 }
 
 # ---------- the Wizard-Ranger ----------
@@ -502,3 +505,127 @@ const CAP_PISTOL_POSES := WAND_POSES
 const CAP_ARMOR := "#59626d"
 const CAP_TRIM := "#e9edf2"
 const CAP_VISOR := "#ff7a1f"
+
+
+# ---------- CUBE GUY ----------
+# A blocky builder-brawler: square head, box limbs, flat colours. The left fist punches; the right hand works
+# a stubby stone CHIPPER (a one-sided wedge on a short handle) and does the building. Middleweight (×1.0
+# knockback taken, walk 7.8 / sprint 11.8), good damage per hit, slightly shorter reach than the hammer.
+# Cube-only move keys (read by Kit / projectiles; nobody else's moves have them):
+#   chip    = this melee move breaks a placed block in one hit (CHIP SWING)
+#   hop     = BOUNCE LEAP (a high jump, once per trip into the air; a ground leap counts)
+#   burrow  = BURROW DASH: on the ground he dips under the floor line and shoots forward (hits pass over him),
+#             in the air a short down-forward dash; either way a small burst hits on the way out
+#   slam    = CUBE DROP (the Bender's slam rules, its own numbers, and a cube-shaped shockwave)
+# Projectile shape "block" = SLAB DOWN / STAIR RAISE: solid cubes that are cover and footing (rules in Kit).
+
+const CUBE_ATTACKS := {
+	"normal": {"neutral": "BLOCK PUNCH", "up": "BRICK UPPERCUT", "down": "DIG STRIKE", "left": "CHIP SWING ←", "right": "CHIP SWING →",
+		"windup": 0.10, "active": 0.12, "recover": 0.18},
+	"special": {"neutral": "SLAB DOWN", "up": "BOUNCE LEAP", "down": "BURROW DASH", "left": "STAIR RAISE ←", "right": "STAIR RAISE →",
+		"windup": 0.28, "active": 0.16, "recover": 0.34},
+	"normalAir": {"neutral": "BLOCK PUNCH", "up": "CUBE HEADER", "down": "BRICK STOMP", "left": "CHIP SWING ←", "right": "CHIP SWING →",
+		"windup": 0.08, "active": 0.14, "recover": 0.16},
+	"specialAir": {"neutral": "SLAB DOWN", "up": "BOUNCE LEAP", "down": "CUBE DROP", "left": "BURROW DASH ←", "right": "BURROW DASH →",
+		"windup": 0.18, "active": 0.20, "recover": 0.30},
+	# side effects (not on the compass): the CUBE DROP shockwave and the BURROW DASH exit bursts
+	"fx": {"slam": "CUBE DROP", "burrow": "BURROW DASH", "dive": "BURROW DASH", "neutral": "", "up": "", "down": "", "left": "", "right": "",
+		"windup": 0.0, "active": 0.0, "recover": 0.0},
+}
+
+# SLAB DOWN: a solid cube right in front of you (on the ground), or right under your feet (in the air: a
+# stepping stone, once per trip into the air that ends on real ground). Exact rules in Kit (CUBE_*).
+const SLAB_DOWN := {"dmg": 0, "base": 0.0, "growth": 0.0, "t": [0.10, 0.05, 0.22], "nohit": true,
+	"proj": {"shape": "block", "hand": "wand", "life": 6.0, "radius": 0.6, "color": "#c98a52"}}
+# STAIR RAISE: three cubes rising away from you, slanted 45° toward the drag side (1.5 m up per step).
+const STAIR_RAISE := {"dmg": 0, "base": 0.0, "growth": 0.0, "t": [0.16, 0.05, 0.30], "nohit": true,
+	"proj": {"shape": "block", "hand": "wand", "stairs": 3, "life": 6.0, "radius": 0.6, "color": "#c98a52"}}
+# BOUNCE LEAP: a big jump (higher than the hammer's UPDRAFT). Once per trip into the air (a ground leap counts).
+const BOUNCE_LEAP := {"dmg": 0, "base": 0.0, "growth": 0.0, "t": [0.10, 0.06, 0.24], "nohit": true,
+	"hop": {"up": 21.0, "fwd": 4.0}}
+# BURROW DASH (air): a short dash to the drag side, slanted 35° forward and a little down. Once per trip.
+const BURROW_DIVE_L := {"dmg": 0, "base": 0.0, "growth": 0.0, "t": [0.08, 0.24, 0.24], "nohit": true,
+	"burrow": {"air": true, "speed": 17.0, "down": 3.0, "time": 0.24, "fwd_deg": 35.0}}
+const BURROW_DIVE_R := BURROW_DIVE_L
+# CHIP SWING: a sideways swing of the CHIPPER: close, strong, breaks a placed block in one hit.
+const CHIP_SWING_L := {"dmg": 12, "base": 7.5, "growth": 0.24, "kv": {"r": -1.0, "u": 0.35}, "t": [0.08, 0.08, 0.22],
+	"reach": 2.5, "cone": 70.0, "chip": true}
+const CHIP_SWING_R := {"dmg": 12, "base": 7.5, "growth": 0.24, "kv": {"r": 1.0, "u": 0.35}, "t": [0.08, 0.08, 0.22],
+	"reach": 2.5, "cone": 70.0, "chip": true}
+
+const CUBE_MOVES := {
+	"normal": {
+		# BLOCK PUNCH: a quick, short straight punch.
+		"neutral": {"dmg": 4, "base": 4.5, "growth": 0.07, "kv": {"f": 1.0, "u": 0.3}, "t": [0.06, 0.08, 0.14],
+			"reach": 2.3, "cone": 45.0},
+		# BRICK UPPERCUT: a rising square fist: hits right above / next to you. Anti-air.
+		"up": {"dmg": 8, "base": 6.5, "growth": 0.13, "kv": {"u": 1.0, "f": 0.2}, "t": [0.09, 0.08, 0.20], "shape": "above"},
+		# DIG STRIKE: an overhead CHIPPER blow into the floor in front of you that pops them up and away.
+		"down": {"dmg": 11, "base": 6.5, "growth": 0.16, "kv": {"u": 1.0, "f": 0.5}, "t": [0.12, 0.06, 0.24],
+			"reach": 2.4, "cone": 50.0},
+		"left": CHIP_SWING_L,
+		"right": CHIP_SWING_R,
+	},
+	"normalAir": {
+		"neutral": {"dmg": 5, "base": 5.0, "growth": 0.09, "kv": {"f": 1.0, "u": 0.45}, "t": [0.06, 0.08, 0.14],
+			"shape": "cone", "reach": 2.3, "cone": 50.0},
+		# CUBE HEADER: a head-first bump with his square head. Pops them up.
+		"up": {"dmg": 7, "base": 6.0, "growth": 0.12, "kv": {"u": 1.0, "f": 0.15}, "t": [0.08, 0.08, 0.18], "shape": "above"},
+		# BRICK STOMP: both block feet straight down: spikes an airborne foe.
+		"down": {"dmg": 9, "base": 5.0, "growth": 0.13, "spike": true, "t": [0.10, 0.08, 0.20], "shape": "below"},
+		"left": {"dmg": 8, "base": 6.5, "growth": 0.13, "kv": {"r": -1.0, "u": 0.3}, "t": [0.10, 0.08, 0.20],
+			"reach": 2.4, "cone": 60.0, "chip": true},
+		"right": {"dmg": 8, "base": 6.5, "growth": 0.13, "kv": {"r": 1.0, "u": 0.3}, "t": [0.10, 0.08, 0.20],
+			"reach": 2.4, "cone": 60.0, "chip": true},
+	},
+	"special": {
+		"neutral": SLAB_DOWN,
+		"up": BOUNCE_LEAP,
+		# BURROW DASH (ground): dip under the floor line and shoot forward (16 m/s for 0.30 s, ~5 m); attacks pass
+		# over you while you're under. Stops at the stage's edge instead of going off it. Pops out with a burst.
+		"down": {"dmg": 0, "base": 0.0, "growth": 0.0, "t": [0.10, 0.30, 0.18], "nohit": true,
+			"burrow": {"speed": 16.0, "time": 0.30}},
+		"left": STAIR_RAISE,
+		"right": STAIR_RAISE,
+	},
+	"specialAir": {
+		"neutral": SLAB_DOWN,
+		"up": BOUNCE_LEAP,
+		# CUBE DROP: curl into a cube and slam straight down (slow to start, heavy landing). Land on someone =
+		# a spike; hit the floor = a wide cube-shaped shockwave.
+		"down": {"dmg": 14, "base": 7.0, "growth": 0.17, "spike": true, "t": [0.26, 0.10, 0.42], "nohit": true,
+			"slam": {"speed": 30.0}},
+		"left": BURROW_DIVE_L,
+		"right": BURROW_DIVE_R,
+	},
+	"fx": {
+		# CUBE DROP hitting the floor: a cube-shaped shockwave, up and away
+		"slam": {"dmg": 12, "base": 8.0, "growth": 0.18, "kv": {"f": 1.0, "u": 0.7},
+			"proj": {"shape": "burst", "up": 0.3, "life": 0.16, "radius": 3.2, "kb_away": true, "cube": true, "color": "#ffd27a"}},
+		# BURROW DASH (ground) popping out: a burst of dirt around you
+		"burrow": {"dmg": 13, "base": 8.0, "growth": 0.24, "kv": {"f": 0.4, "u": 1.0},
+			"proj": {"shape": "burst", "up": 0.6, "life": 0.12, "radius": 2.2, "kb_away": true, "cube": true, "color": "#d9a066"}},
+		# BURROW DASH (air) ending: a smaller burst
+		"dive": {"dmg": 7, "base": 6.5, "growth": 0.12, "kv": {"f": 1.0, "u": 0.5},
+			"proj": {"shape": "burst", "up": 0.6, "life": 0.12, "radius": 1.6, "kb_away": true, "cube": true, "color": "#d9a066"}},
+	},
+}
+
+# Left fist (punches, header guard) and the right hand's CHIPPER (swings, building).
+const CUBE_REST := {"x": -0.12, "y": 0.15, "z": 0.0, "push": 0.0}
+const CUBE_POSES := {
+	"neutral": [{"x": -0.05, "y": 0.1, "z": 0.0, "push": -0.12}, {"x": -0.02, "y": 0.04, "z": 0.0, "push": 0.45}],   # punch
+	"left": [{"x": -0.1, "y": -0.9, "z": -0.35, "push": 0.0}, {"x": -0.1, "y": 1.0, "z": 0.4, "push": 0.08}],        # swing
+	"right": [{"x": -0.1, "y": 1.0, "z": 0.4, "push": 0.0}, {"x": -0.1, "y": -0.9, "z": -0.35, "push": 0.08}],
+	"up": [{"x": -0.6, "y": 0.1, "z": 0.0, "push": -0.05}, {"x": 1.0, "y": 0.05, "z": 0.0, "push": 0.2}],          # uppercut
+	"down": [{"x": 0.55, "y": 0.1, "z": 0.0, "push": 0.0}, {"x": -0.6, "y": 0.05, "z": 0.0, "push": 0.14}],        # overhead
+}
+const CUBE_TOOL_REST := WAND_REST
+const CUBE_TOOL_POSES := WAND_POSES
+# His palette (original): mustard-yellow torso and arms, a stone-grey square head, moss-green legs, a dark pixel-grid
+# face; clay-orange blocks
+const CUBE_MUSTARD := "#e2a93b"
+const CUBE_STONE := "#aab3bd"
+const CUBE_MOSS := "#3e6e45"
+const CUBE_EYE := "#1d1d2b"
+const CUBE_CLAY := "#c98a52"

@@ -7,6 +7,7 @@ class Plat:
 	var min: Vector3
 	var max: Vector3
 	var soft: bool   # soft = land on top, pass through from below and the sides
+	var cube := false   # a CUBE GUY block (solid; it comes and goes). Only Kit/projectiles read this.
 
 	func _init(mn: Vector3, mx: Vector3, is_soft: bool) -> void:
 		min = mn

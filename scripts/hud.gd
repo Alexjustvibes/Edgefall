@@ -246,6 +246,17 @@ func update(dt: float, player: Node, projectiles: Node, hide_banner := false) ->
 			strong = strong or c >= 1.0
 		if not pb.grounded:
 			parts.append("HOP %s  DODGE %s" % ["○" if pb.used_up else "●", "○" if pb.used_side else "●"])
+	if player.fighter == "cube":                  # CUBE GUY: blocks out (and the placement cooldown), burrowing, air tools
+		var nb: int = projectiles.block_count(pb)
+		if nb > 0 or pb.cube_cd > 0.0:
+			parts.append("BLOCKS " + "■".repeat(nb) + "□".repeat(maxi(0, Kit.CUBE_MAX - nb)) \
+				+ ("  %.1fs" % pb.cube_cd if pb.cube_cd > 0.0 else ""))
+		if pb.burrow_t > 0.0 and not pb.burrow_air:
+			parts.append("BURROWING")
+			strong = true
+		if not pb.grounded:
+			parts.append("LEAP %s  DASH %s  STONE %s" % ["○" if pb.used_up else "●", "○" if pb.used_side else "●",
+				"○" if pb.slab_air else "●"])
 	if player.fighter == "bender":
 		if pb.ramp > 0:
 			parts.append("RIME " + "▮".repeat(pb.ramp) + "▯".repeat(Kit.RAMP_MAX - pb.ramp))

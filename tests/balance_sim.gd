@@ -107,6 +107,8 @@ func think(fighter: String) -> Dictionary:
 		return think_spiderguy(P, D, dist, dx, dz, dy)
 	if fighter == "captain":
 		return think_captain(P, D, dist, dx, dz, dy)
+	if fighter == "cube":
+		return think_cube(P, D, dist, dx, dz, dy)
 	# --- recovery: off the stage and in the air → head home ---
 	if not P.grounded and (off_stage(P) or P.pos.y < -0.5):
 		p.yaw = atan2(P.pos.x, P.pos.z)                       # face the stage
@@ -428,6 +430,91 @@ func think_captain(P: Body, D: Body, dist: float, dx: float, dz: float, dy: floa
 	return inp
 
 
+## The CUBE GUY auto-player: hold 1.6-3.6 m, CHIP SWING toward the edge / DIG STRIKE / BLOCK PUNCH up close,
+## BRICK UPPERCUT anti-air, BURROW DASH in from mid range, a BOUNCE LEAP onto them that ends in a CUBE DROP.
+## Recovery: Kit.cube_recovery (BOUNCE LEAP, BURROW DASH, double jump, SLAB DOWN stepping stone), the same plan
+## the bot uses.
+func think_cube(P: Body, D: Body, dist: float, dx: float, dz: float, dy: float) -> Dictionary:
+	var inp := {}
+	var on_stone := P.grounded and off_stage(P) and Kit.on_block(P, proj.platforms)
+	if (not P.grounded and (off_stage(P) or P.pos.y < -0.5)) or on_stone:
+		var ready: bool = p.swing.phase == "idle" and P.hitstun == 0.0 and not p.aim.active
+		var pending: String = p.aim.dir if p.aim.active else (p.swing.dir if p.swing.phase != "idle" else "")
+		var plan := Kit.cube_recovery(P, ready, pending)
+		p.yaw = plan.yaw
+		var home := Vector3(-P.pos.x, 0, -P.pos.z).normalized()
+		inp.move = Vector2(home.dot(Combat.right_of(p.yaw)), home.dot(Combat.fwd_of(p.yaw)))
+		if plan.act == "jump":
+			inp.jump = true
+		elif plan.act == "dash":
+			attack("special", "right")                            # BURROW DASH (air) home
+		elif plan.act == "leap":
+			attack("special", "up")                               # BOUNCE LEAP
+		elif plan.act == "slab":
+			attack("special", "neutral")                          # SLAB DOWN: a stepping stone
+		return inp
+	if p.swing.phase == "idle" and not p.aim.active:
+		p.yaw = atan2(-dx, -dz)
+		p.pitch = clampf(atan2(dy + 0.4, maxf(dist, 0.1)), -0.8, 0.8)
+	var edge_close := absf(P.pos.x) > STAGE.x - 1.5 or absf(P.pos.z) > STAGE.y - 1.5
+	inp.w = dist > 3.6 and not edge_close
+	inp.s = dist < 1.4 and not edge_close
+	if edge_close:
+		var home := Vector3(-P.pos.x, 0, -P.pos.z).normalized()
+		var right := Combat.right_of(p.yaw)
+		inp.d = right.dot(home) > 0.2
+		inp.a = right.dot(home) < -0.2
+		inp.w = Combat.fwd_of(p.yaw).dot(home) > 0.2 or inp.w
+	if D.grounded and dy > 2.5 and dist < 5.0 and P.hitstun == 0.0:   # it's up on a platform: jump up after it
+		inp.w = dist > 1.0
+		if P.grounded or (P.vel.y < 1.0 and P.air_jumps < Tune.MAX_AIR_JUMPS):
+			inp.jump = true
+		return inp
+	if cd > 0.0 or p.swing.phase != "idle" or P.hitstun > 0.0 or p.aim.active:
+		return inp
+	var side := "left" if edge_dir() == "left" else "right"
+	var burrow_end := P.pos + Combat.fwd_of(p.yaw) * 4.8
+	var burrow_ok := absf(burrow_end.x) < STAGE.x - 1.5 and absf(burrow_end.z) < STAGE.y - 1.5
+	if not P.grounded:
+		if dy < -1.2 and dist < 1.3 and not off_stage(P) and not off_stage(D):
+			attack("special", "down")                             # CUBE DROP onto it
+		elif dist < 2.3 and absf(dy) < 2.0:
+			attack("normal", side if randf() < 0.6 else "neutral")   # CHIP SWING / BLOCK PUNCH (air)
+		elif dy > 1.0 and dist < 1.8:
+			attack("normal", "up")                                # CUBE HEADER
+		elif dy < -1.0 and dist < 2.0:
+			attack("normal", "down")                              # BRICK STOMP
+		cd = 0.3
+	elif not D.grounded and dy > 1.6 and dy < 4.0 and dist < 3.0:
+		if dy < 2.6 and dist < 1.8:
+			attack("normal", "up")                                # BRICK UPPERCUT: anti-air
+			cd = 0.3
+		else:
+			inp.jump = true
+	elif dist < 2.3 and absf(dy) < 1.5:
+		var r := randf()
+		if r < 0.6:
+			attack("normal", side)                                # CHIP SWING toward the edge
+		elif r < 0.8:
+			attack("normal", "down")                              # DIG STRIKE
+		else:
+			attack("normal", "neutral")                           # BLOCK PUNCH
+		cd = 0.3
+	elif dy > 1.5 and dist < 1.8:
+		attack("normal", "up")
+		cd = 0.35
+	elif dist > 3.2 and dist < 5.5 and absf(dy) < 1.0 and randf() < 0.35 and burrow_ok:
+		attack("special", "down")                                 # BURROW DASH under it, pop out
+		cd = 0.5
+	elif dist > 3.5 and dist < 7.0 and randf() < 0.4 and D.grounded and not off_stage(D):
+		attack("special", "up")                                   # BOUNCE LEAP at it (then a CUBE DROP)
+		cd = 0.2
+	elif dist > 6.0 and randf() < 0.3 and P.cube_cd == 0.0 and proj.block_count(P) < 2:
+		attack("special", "neutral")                              # SLAB DOWN: cover from its shots
+		cd = 0.4
+	return inp
+
+
 func play(fighter: String, seed_val: int) -> Dictionary:
 	seed(seed_val)
 	setup(fighter, seed_val)
@@ -571,4 +658,11 @@ func _init() -> void:
 	duel_summary("captain", "wizard", seeds)
 	duel_summary("captain", "bender", seeds)
 	duel_summary("captain", "spiderguy", seeds)
+	print("CUBE GUY")
+	summary("cube", seeds)
+	duel_summary("cube", "hammer", seeds)
+	duel_summary("cube", "wizard", seeds)
+	duel_summary("cube", "bender", seeds)
+	duel_summary("cube", "spiderguy", seeds)
+	duel_summary("cube", "captain", seeds)
 	quit()

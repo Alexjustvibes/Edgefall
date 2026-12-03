@@ -49,10 +49,19 @@ var barrier_wait := 0.0             # s until the BARRIER starts recharging (res
 var charge := 0.0                   # ARC PISTOL: the charge (0-1) of the bolt being fired
 var thrust_t := 0.0                 # THRUST DODGE / ARC BLADE: s of thrust left
 var thrust_v := Vector3()           # ... the velocity it holds you at
+# ---- CUBE GUY (see Kit). All zero/false for anyone else ----
+var cube_cd := 0.0                  # s until he can place blocks again (SLAB DOWN / STAIR RAISE)
+var slab_air := false               # an air SLAB DOWN (stepping stone) was used since he last stood on real ground
+var burrow_t := 0.0                 # BURROW DASH: s of dash left
+var burrow_v := Vector3()           # ... the velocity it holds him at
+var burrow_air := false             # ... the air version (a down-forward dash) or the ground one (under the floor line)
 
 
 ## Drop every element status (respawn, new match).
 func clear_status() -> void:
+	cube_cd = 0.0
+	slab_air = false
+	burrow_t = 0.0
 	barrier = Kit.BARRIER_MAX if armored else 0.0   # a CAPTAIN comes back with a full BARRIER
 	barrier_wait = 0.0
 	thrust_t = 0.0

@@ -34,6 +34,7 @@ const BODY_R := Tune.RADIUS        # fighters are capsules: radius 0.4, height 1
 
 var platforms: Array = []
 var live: Array = []                # active spells
+var blocks: Array = []              # CUBE GUY's placed blocks (each also has a solid Phys.Plat in `platforms`)
 var _mesh_cache := {}
 
 
@@ -44,12 +45,17 @@ func clear() -> void:
 		if s.node:
 			s.node.queue_free()
 	live.clear()
+	for k in range(blocks.size() - 1, -1, -1):
+		_remove_block(k)
 
 
 ## Cast a spell for `move` (owner body, facing yaw/pitch) at `target`.
 func cast(owner: Body, yaw: float, pitch: float, target: Body, fighter: String, kind: String, dir: String) -> void:
 	var m := Combat.move(fighter, kind, dir)
 	var spec: Dictionary = m.proj
+	if spec.shape == "block":                                               # CUBE GUY's SLAB DOWN / STAIR RAISE
+		place_blocks(owner, yaw, target, spec, dir)
+		return
 	var fwd := Combat.fwd_of(yaw)
 	var right := Combat.right_of(yaw)
 	var side := 0.25 if spec.get("hand", "") == "wand" else -0.25          # wand = right hand, else left
@@ -295,6 +301,8 @@ func gust(owner: Body, yaw: float, pitch: float) -> void:
 
 
 func tick(dt: float) -> void:
+	if not blocks.is_empty():
+		_tick_blocks(dt)
 	for i in range(live.size() - 1, -1, -1):
 		var s: Dictionary = live[i]
 		s.t += dt
@@ -392,6 +400,8 @@ func tick(dt: float) -> void:
 			done = true
 			if s.spec.has("patch"):                 # RIME ROOT: the ice spreads where it lands
 				_spawn_patch(s, s.pos)
+		if done and not blocks.is_empty() and not s.get("spent", false):
+			_chip_at(s.pos, float(Combat.move(s.fighter, s.kind, s.dir).dmg))   # stopped by a CUBE GUY block: it takes the hit
 		_update_visual(s)
 		if done:
 			if s.node:
@@ -520,6 +530,225 @@ func _in_solid(p: Vector3) -> bool:
 				and p.z > pl.min.z and p.z < pl.max.z:
 			return true
 	return false
+
+
+# ---------- CUBE GUY's blocks ----------
+# Exact rules (numbers in Kit.CUBE_*):
+#   SLAB DOWN on the ground: one block, centre CUBE_AHEAD m in front of you, standing on the floor under that spot
+#     (past the edge, or over a drop of more than 2 m: level with your feet, a bridge). In the air: one block right
+#     under your feet (a stepping stone), once until you stand on real ground again (a block doesn't count).
+#   STAIR RAISE: `stairs` blocks slanted 45° toward the drag side, each 1.5 m further out and 1.5 m higher.
+#   A block is never placed where it would overlap a fighter (you or the foe) or anything solid (the stage, another
+#     block): that block is skipped. A placement that placed nothing costs nothing (no cooldown).
+#   Each placement starts a CUBE_COOLDOWN s cooldown. At most CUBE_MAX blocks per owner: his oldest goes.
+#   A block lasts CUBE_LIFE s and soaks CUBE_HP damage % of hits (melee in reach, spells stopped by it); a
+#     CHIP SWING breaks it in one hit. It's solid for everyone: fighters stand on it and are pushed out of its sides
+#     (Phys's normal rules), spells stop on it. Blocks never move, so they can't crush anyone.
+
+## Place blocks for a SLAB DOWN / STAIR RAISE. Returns how many were placed.
+func place_blocks(owner: Body, yaw: float, target: Body, spec: Dictionary, dir: String) -> int:
+	if owner.cube_cd > 0.0:
+		return 0
+	var S := Kit.CUBE_SIZE
+	var f := Combat.fwd_of(yaw)
+	var spots: Array = []                                   # (centre x, bottom y, centre z) of each block
+	var air := not owner.grounded
+	var n: int = spec.get("stairs", 0)
+	if n > 0:
+		var sgn := 1.0 if dir == "right" else -1.0
+		var d := (f + Combat.right_of(yaw) * sgn).normalized()
+		var g := _ground_y(owner.pos + d * Kit.CUBE_STAIR_AHEAD + Vector3(0, 0.5, 0))
+		var base_y := owner.pos.y if is_nan(g) or g < owner.pos.y - 2.0 else g
+		for k in n:
+			var c := owner.pos + d * (Kit.CUBE_STAIR_AHEAD + k * S)
+			spots.append(Vector3(c.x, base_y + k * S, c.z))
+	elif air:
+		if owner.slab_air:
+			return 0
+		spots.append(Vector3(owner.pos.x, owner.pos.y - 0.02 - S, owner.pos.z))
+	else:
+		var c2 := owner.pos + f * Kit.CUBE_AHEAD
+		var g2 := _ground_y(c2 + Vector3(0, 0.5, 0))
+		spots.append(Vector3(c2.x, owner.pos.y if is_nan(g2) or g2 < owner.pos.y - 2.0 else g2, c2.z))
+	var placed := 0
+	for c: Vector3 in spots:
+		var mn := Vector3(c.x - S / 2.0, c.y, c.z - S / 2.0)
+		var mx := Vector3(c.x + S / 2.0, c.y + S, c.z + S / 2.0)
+		if _box_hits_body(mn, mx, owner) or _box_hits_body(mn, mx, target) or _box_hits_solid(mn, mx):
+			continue
+		var pl := Phys.Plat.new(mn, mx, false)
+		pl.cube = true
+		platforms.append(pl)
+		var blk := {"owner": owner, "plat": pl, "t": 0.0, "life": float(spec.life), "hp": Kit.CUBE_HP, "node": null,
+			"pos": Vector3(c.x, c.y, c.z), "color": spec.get("color", Fighters.CUBE_CLAY)}
+		blk.node = _make_block_visual(blk)
+		blocks.append(blk)
+		placed += 1
+		var mine := 0
+		for blk2: Dictionary in blocks:
+			mine += int(blk2.owner == owner)
+		if mine > Kit.CUBE_MAX:                             # too many: his oldest goes
+			for k in blocks.size():
+				if blocks[k].owner == owner:
+					_remove_block(k)
+					break
+	if placed > 0:
+		owner.cube_cd = Kit.CUBE_COOLDOWN
+		if air and n == 0:
+			owner.slab_air = true
+	return placed
+
+
+## Does the box (mn, mx) overlap fighter `b`'s capsule (as its bounding box)?
+func _box_hits_body(mn: Vector3, mx: Vector3, b: Body) -> bool:
+	if b == null:
+		return false
+	var e := 0.001
+	return b.pos.x + BODY_R > mn.x + e and b.pos.x - BODY_R < mx.x - e and b.pos.z + BODY_R > mn.z + e \
+		and b.pos.z - BODY_R < mx.z - e and b.pos.y + Tune.HEIGHT > mn.y + e and b.pos.y < mx.y - e
+
+
+## Does the box (mn, mx) cut into anything solid (the stage, another block)? Touching a face is fine.
+func _box_hits_solid(mn: Vector3, mx: Vector3) -> bool:
+	var e := 0.001
+	for pl: Phys.Plat in platforms:
+		if pl.soft:
+			continue
+		if mx.x > pl.min.x + e and mn.x < pl.max.x - e and mx.y > pl.min.y + e and mn.y < pl.max.y - e \
+				and mx.z > pl.min.z + e and mn.z < pl.max.z - e:
+			return true
+	return false
+
+
+func _remove_block(k: int) -> void:
+	var blk: Dictionary = blocks[k]
+	platforms.erase(blk.plat)
+	if blk.node:
+		blk.node.queue_free()
+	blocks.remove_at(k)
+
+
+## Age the blocks; remove the expired and the broken ones.
+func _tick_blocks(dt: float) -> void:
+	for k in range(blocks.size() - 1, -1, -1):
+		var blk: Dictionary = blocks[k]
+		blk.t += dt
+		if blk.t >= blk.life or blk.hp <= 0.0:
+			_remove_block(k)
+		else:
+			_update_block_visual(blk)
+
+
+## A spell that stopped at point `p`: if it's in (or on) a block, the block takes its damage.
+func _chip_at(p: Vector3, dmg: float) -> void:
+	for blk: Dictionary in blocks:
+		var pl: Phys.Plat = blk.plat
+		var e := 0.06
+		if p.x > pl.min.x - e and p.x < pl.max.x + e and p.y > pl.min.y - e and p.y < pl.max.y + e \
+				and p.z > pl.min.z - e and p.z < pl.max.z + e:
+			blk.hp -= dmg
+			return
+
+
+## A melee move going active: every block in its reach takes its damage % (a "chip" move breaks it outright).
+## Called by whoever swings, only while blocks exist. Returns how many blocks were hit.
+func melee_blocks(att: Body, yaw: float, pitch: float, fighter: String, kind: String, dir: String) -> int:
+	var m := Combat.move(fighter, kind, dir)
+	if m.has("proj") or m.has("nohit") or float(m.get("dmg", 0)) <= 0.0:
+		return 0
+	var shape: String = m.get("shape", "")
+	if shape == "" and Combat.is_air(kind):
+		shape = {"down": "below", "up": "above", "neutral": "spin"}.get(dir, "cone")
+	var eye := att.pos + Vector3(0, Tune.EYE, 0)
+	var chest := att.pos + Vector3(0, 0.9, 0)
+	var look := Basis.from_euler(Vector3(pitch, yaw, 0)) * Vector3(0, 0, -1)
+	var cone := cos(deg_to_rad(m.get("cone", 70.0)))
+	var n := 0
+	for blk: Dictionary in blocks:
+		var pl: Phys.Plat = blk.plat
+		if shape in ["below", "above", "spin", "body", "lunge"]:      # all-round moves: anything right next to you
+			var q := Vector3(clampf(chest.x, pl.min.x, pl.max.x), clampf(chest.y, pl.min.y, pl.max.y), clampf(chest.z, pl.min.z, pl.max.z))
+			if chest.distance_to(q) > 2.0:
+				continue
+		else:                                                          # a swing: in reach and in front of you
+			var q2 := Vector3(clampf(eye.x, pl.min.x, pl.max.x), clampf(eye.y, pl.min.y, pl.max.y), clampf(eye.z, pl.min.z, pl.max.z))
+			var to := q2 - eye
+			if to.length() > m.get("reach", 2.8):
+				continue
+			var centre := (pl.min + pl.max) / 2.0 - eye
+			if to.length() > 0.05 and to.normalized().dot(look) < cone and centre.normalized().dot(look) < cone:
+				continue
+		blk.hp = 0.0 if m.get("chip", false) else blk.hp - float(m.dmg)
+		n += 1
+	return n
+
+
+## Is a block right in front of a grounded fighter walking along `wish`? (Bots hop over it.)
+func block_in_way(b: Body, wish: Vector3) -> bool:
+	if not b.grounded or wish.length_squared() < 0.01:
+		return false
+	var p := b.pos + Vector3(wish.x, 0, wish.z).normalized() * (BODY_R + 0.3) + Vector3(0, 0.6, 0)
+	for blk: Dictionary in blocks:
+		var pl: Phys.Plat = blk.plat
+		if p.x > pl.min.x and p.x < pl.max.x and p.y > pl.min.y and p.y < pl.max.y and p.z > pl.min.z and p.z < pl.max.z:
+			return true
+	return false
+
+
+## How many blocks `owner` has out right now.
+func block_count(owner: Body) -> int:
+	var n := 0
+	for blk: Dictionary in blocks:
+		n += int(blk.owner == owner)
+	return n
+
+
+## A block: a flat-shaded clay cube with a darker rim; it darkens as it's chipped and blinks before it goes.
+func _make_block_visual(blk: Dictionary) -> Node3D:
+	if not is_inside_tree():
+		return null
+	var S := Kit.CUBE_SIZE
+	var root := Node3D.new()
+	add_child(root)
+	var body := MeshInstance3D.new()
+	body.name = "Body"
+	var bm := BoxMesh.new()
+	bm.size = Vector3(S, S, S)
+	body.mesh = bm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(blk.color)
+	mat.roughness = 1.0
+	body.material_override = mat
+	body.position.y = S / 2.0
+	root.add_child(body)
+	var rim := StandardMaterial3D.new()
+	rim.albedo_color = Color(blk.color).darkened(0.45)
+	rim.roughness = 1.0
+	for k in 4:                                                    # dark edge bars round the top and bottom
+		var bar := MeshInstance3D.new()
+		var bb := BoxMesh.new()
+		bb.size = Vector3(S + 0.02, 0.06, 0.06) if k % 2 == 0 else Vector3(0.06, 0.06, S + 0.02)
+		bar.mesh = bb
+		bar.material_override = rim
+		var off := S / 2.0 * (1.0 if k < 2 else -1.0)
+		bar.position = Vector3(0 if k % 2 == 0 else off, S - 0.03, off if k % 2 == 0 else 0)
+		root.add_child(bar)
+		var bar2 := bar.duplicate() as MeshInstance3D
+		bar2.position.y = 0.03
+		root.add_child(bar2)
+	root.position = blk.pos
+	return root
+
+
+func _update_block_visual(blk: Dictionary) -> void:
+	var n: Node3D = blk.node
+	if n == null:
+		return
+	var body: MeshInstance3D = n.get_node("Body")
+	var mat := body.material_override as StandardMaterial3D
+	mat.albedo_color = Color(blk.color).darkened(0.5 * (1.0 - clampf(blk.hp / Kit.CUBE_HP, 0.0, 1.0)))
+	var left: float = blk.life - blk.t
+	n.visible = left > 0.8 or fmod(left, 0.2) > 0.07              # blinks in its last 0.8 s
 
 
 # ---------- looks ----------
@@ -785,6 +1014,21 @@ func _make_visual(s: Dictionary) -> Node3D:
 			ice.material_override = _glow_mat(color, 0.45, false)
 			ice.position.y = 0.03
 			root.add_child(ice)
+		"burst" when s.spec.get("cube", false):         # CUBE GUY's shockwaves: a glowing cube + a square on the floor
+			var box := MeshInstance3D.new()
+			var bxm := BoxMesh.new()
+			bxm.size = Vector3.ONE * s.r * 1.1
+			box.mesh = bxm
+			box.material_override = _glow_mat(color, 0.45)
+			root.add_child(box)
+			var square := MeshInstance3D.new()
+			var sqm := BoxMesh.new()
+			sqm.size = Vector3(s.r * 2.0, 0.05, s.r * 2.0)
+			square.mesh = sqm
+			square.material_override = _glow_mat(color, 0.35)
+			square.position.y = -float(s.spec.get("up", 0.0)) + 0.03
+			root.add_child(square)
+			root.rotation.y = s.yaw
 		"ball", "burst":
 			var core := MeshInstance3D.new()
 			var sm := SphereMesh.new()

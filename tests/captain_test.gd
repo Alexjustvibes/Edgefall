@@ -414,7 +414,7 @@ func _init() -> void:
 				break
 		o.append(check(safe, "recovery (THRUST DODGE + THRUST HOP) from %s: made it back %s (%s)" % [setup[2], safe, ", ".join(used)]))
 
-	o.append(check(Fighters.ORDER.size() == 5 and Fighters.ORDER[4] == "captain" and Fighters.INFO.captain.name == "MASTER CAPTAIN GUY" \
+	o.append(check(Fighters.ORDER.size() >= 5 and Fighters.ORDER[4] == "captain" and Fighters.INFO.captain.name == "MASTER CAPTAIN GUY" \
 		and Fighters.INFO.captain.short == "CAPTAIN" and Combat.move_name("specialAir", "up", "captain") == "THRUST HOP",
 		"roster: %s / %s (#%d of %d), recovery %s" % [Fighters.INFO.captain.name, Fighters.INFO.captain.short, Fighters.ORDER.find("captain") + 1,
 		Fighters.ORDER.size(), Combat.move_name("specialAir", "up", "captain")]))

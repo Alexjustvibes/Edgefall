@@ -51,6 +51,8 @@ static func attacks(fighter: String) -> Dictionary:
 		return Fighters.SPG_ATTACKS
 	if fighter == "captain":
 		return Fighters.CAP_ATTACKS
+	if fighter == "cube":
+		return Fighters.CUBE_ATTACKS
 	return Fighters.WIZ_ATTACKS if fighter == "wizard" else ATTACKS
 
 
@@ -61,6 +63,8 @@ static func move(fighter: String, kind: String, dir: String) -> Dictionary:
 		return Fighters.SPG_MOVES[kind][dir]
 	if fighter == "captain":
 		return Fighters.CAP_MOVES[kind][dir]
+	if fighter == "cube":
+		return Fighters.CUBE_MOVES[kind][dir]
 	return (Fighters.WIZ_MOVES if fighter == "wizard" else MOVES)[kind][dir]
 
 

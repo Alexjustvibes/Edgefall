@@ -67,6 +67,9 @@ func set_fighter(f: String) -> void:
 	b.barrier = 0.0
 	if f == "captain":                 # MASTER CAPTAIN GUY: heavy armor and a full BARRIER
 		Kit.cap_init(b)
+	b.cube_cd = 0.0                    # (picking someone else after CUBE GUY drops his build/burrow state)
+	b.slab_air = false
+	b.burrow_t = 0.0
 	if rig.has("root") and rig.root:
 		rig.root.free()
 	rig = Rigs.build(f, cam)
@@ -85,6 +88,8 @@ func set_fighter(f: String) -> void:
 
 
 func _rest(wand: bool) -> Dictionary:
+	if fighter == "cube":
+		return Fighters.CUBE_TOOL_REST if wand else Fighters.CUBE_REST
 	if fighter == "captain":
 		return Fighters.CAP_PISTOL_REST if wand else Fighters.CAP_REST
 	if fighter == "spiderguy":
@@ -97,6 +102,8 @@ func _rest(wand: bool) -> Dictionary:
 
 
 func _poses(wand: bool) -> Dictionary:
+	if fighter == "cube":
+		return Fighters.CUBE_TOOL_POSES if wand else Fighters.CUBE_POSES
 	if fighter == "captain":
 		return Fighters.CAP_PISTOL_POSES if wand else Fighters.CAP_POSES
 	if fighter == "spiderguy":
@@ -110,7 +117,8 @@ func _poses(wand: bool) -> Dictionary:
 
 ## Wizard specials are cast with the wand (right hand), the Bender's with his focus hand; the rest use the main hand.
 func _uses_wand(kind: String) -> bool:
-	return (fighter == "wizard" or fighter == "bender" or fighter == "spiderguy" or fighter == "captain") and Combat.is_special(kind)
+	return (fighter == "wizard" or fighter == "bender" or fighter == "spiderguy" or fighter == "captain" or fighter == "cube") \
+		and Combat.is_special(kind)
 
 
 func _show_tool(tool: String) -> void:
@@ -310,11 +318,13 @@ func update_swing(dt: float) -> void:
 		elif fighter == "bender":
 			Kit.windup_fx(b, m)                              # STONESKIN brace, hang before a hop/dash/slam
 			_elem_glow(m.get("elem", ""), 0.5)
-		elif fighter == "spiderguy" or fighter == "captain":
+		elif fighter == "spiderguy" or fighter == "captain" or fighter == "cube":
 			Kit.windup_fx(b, m)                              # hang before a zip / swing / dive / hop / dodge / drop
 		if swing.t >= A.windup:
 			swing.phase = "active"
 			swing.t = 0.0
+			if projectiles and not projectiles.blocks.is_empty():   # CUBE GUY's blocks in reach take the swing
+				projectiles.melee_blocks(b, yaw, pitch, fighter, swing.kind, swing.dir)
 			if fighter == "hammer":
 				Combat.attack_fx(b, swing.kind, swing.dir, yaw)   # air specials move you
 			if m.has("proj") and projectiles:                     # spells leave your hand here
@@ -338,6 +348,8 @@ func update_swing(dt: float) -> void:
 				Kit.silk_active_fx(b, m, yaw, pitch, platforms, swing.dir)
 			elif fighter == "captain":                            # THRUST HOP / DODGE, ARC BLADE, ORBITAL DROP
 				Kit.cap_active_fx(b, m, yaw, swing.dir)
+			elif fighter == "cube":                               # BOUNCE LEAP, BURROW DASH, CUBE DROP
+				Kit.cube_active_fx(b, m, yaw, swing.dir)
 	elif swing.phase == "active":
 		_apply_pose(Combat.lerp_pose(wind, end, Combat.ease_out(minf(1.0, swing.t / A.active))), wand)
 		_glow(hot, wand)
@@ -410,6 +422,8 @@ func _process(dt: float) -> void:
 	_pad_frame(dt)
 	var f := Engine.get_physics_interpolation_fraction()
 	cam.global_position = _prev_pos.lerp(b.pos, f) + Vector3(0, Tune.EYE, 0)
+	if b.burrow_t > 0.0 and not b.burrow_air:  # CUBE GUY burrowing: your view dips under the floor line
+		cam.global_position.y -= Kit.BURROW_SINK
 	cam.rotation = Vector3(pitch, yaw, 0)   # Godot's default rotation order is YXZ, same as the prototype
 	if view_cam:                            # split screen: your half of the screen sees what you see
 		view_cam.global_transform = cam.global_transform
@@ -445,7 +459,9 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 		Kit.barrier_tick(b, dt)
 		if aim.active:
 			aim.held = aim.get("held", 0.0) + dt
-	if b.held_t > 0.0:                      # caught in a grab: frozen until it ends or you're hit out
+	if fighter == "cube":                   # CUBE GUY: block cooldown, the air stepping stone comes back on real ground
+		Kit.cube_tick(b, dt, platforms)
+	if b.held_t > 0.0:                     # caught in a grab: frozen until it ends or you're hit out
 		b.held_t -= dt
 		b.pos = b.held_pos
 		b.vel = Vector3()
@@ -520,6 +536,8 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 		falls = not Kit.silk_move(b, dt, wish, platforms)
 	elif fighter == "captain":                           # THRUST DODGE / ARC BLADE hold your velocity
 		falls = not Kit.cap_move(b, dt)
+	elif fighter == "cube":                              # BURROW DASH holds your velocity (and pops out with a burst)
+		falls = not Kit.cube_move(b, dt, platforms, projectiles, opponent, yaw, fighter)
 	if b.blast_t > 0.0:                                  # mid BLAST-OFF: a missile, gravity waits
 		b.blast_t -= dt
 	elif falls:

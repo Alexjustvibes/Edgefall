@@ -61,6 +61,19 @@ const BARRIER_DELAY := 3.0    # ... it starts recharging this long after the las
 const BARRIER_RATE := 16.0    # ... at this many points/s (empty → full in ~1.9 s)
 const CHARGE_FULL := 0.9      # ARC PISTOL: s of aim-hold for a full charge
 
+# ---- CUBE GUY (see his section of fighters.gd) ----
+const CUBE_CHIP_BARRIER := 2.0  # a CHIP SWING on a MASTER CAPTAIN GUY: isn't soaked, drains ×2 its damage from his BARRIER
+const CUBE_SIZE := 1.5        # every placed block is a 1.5 m cube (solid: chest-high cover, and footing)
+const CUBE_MAX := 3           # blocks alive per CUBE GUY at once (placing more removes his oldest)
+const CUBE_LIFE := 6.0        # s a block lasts
+const CUBE_COOLDOWN := 0.8    # s between placements (a placement that places nothing doesn't count)
+const CUBE_HP := 14.0         # damage % a block soaks before it breaks (a CHIP SWING breaks it in one hit)
+const CUBE_AHEAD := 1.8       # SLAB DOWN on the ground: the block's centre is this far in front of you
+const CUBE_STAIR_AHEAD := 2.0 # STAIR RAISE: the first step's centre this far out (then 1.5 m out and up per step)
+const BURROW_POP := 6.0       # BURROW DASH (ground): m/s up when he pops out
+const BURROW_SINK := 1.0      # ... how far his view/body dips under the floor line while burrowing (looks only)
+const BURROW_EDGE := 0.7      # ... it stops when there's no floor this far ahead (it never takes him off the stage)
+
 ## Damage dealt by the last element hit (base + any SEAR/sling bonus). Projectiles report it.
 static var last_dealt := 0.0
 
@@ -141,7 +154,8 @@ static func windup_fx(b: Body, m: Dictionary) -> void:
 		b.brace_t = maxf(b.brace_t, BRACE_HOLD)        # STONESKIN while bracing
 	if (m.has("hop") and not b.used_up and not b.grounded) or (m.has("dash") and not b.used_side) \
 			or m.has("slam") or (m.has("blast") and not b.used_up) \
-			or (m.has("zip") and not b.used_up) or (m.has("swing") and not b.used_side) or m.has("dive"):
+			or (m.has("zip") and not b.used_up) or (m.has("swing") and not b.used_side) or m.has("dive") \
+		or (m.has("burrow") and m.burrow.get("air", false) and not b.used_side):
 		b.vel.y = maxf(b.vel.y, -1.5)                  # hang in the air while it charges (like UPDRAFT)
 
 
@@ -587,6 +601,9 @@ static func armored_hit(target: Body, kind: String, dir: String, yaw: float, fig
 	var speed := Combat.hit_core(target, kind, dir, yaw, fighter, bonus)
 	var dealt := target.damage - before
 	var soak := 0.0
+	if shielded and Combat.move(fighter, kind, dir).get("chip", false):
+		target.barrier = maxf(0.0, target.barrier - dealt * CUBE_CHIP_BARRIER)   # CUBE GUY's CHIP SWING cracks the
+		shielded = false                                                         # BARRIER: no soak, no knockback cut
 	if shielded and dealt > 0.0:
 		soak = minf(target.barrier, dealt * BARRIER_SOAK)
 		target.barrier -= soak
@@ -724,4 +741,166 @@ static func captain_recovery(b: Body, ready: bool, pending: String) -> Dictionar
 		out.act = "jump"
 	elif falling and b.pos.y < 1.0 and not b.used_up:
 		out.act = "hop"
+	return out
+
+
+# ==================== CUBE GUY ====================
+
+## Top of the highest platform under point `p` (at or below it, within 0.05 m), or NAN.
+static func ground_top(platforms: Array, p: Vector3) -> float:
+	var best := NAN
+	for pl: Phys.Plat in platforms:
+		if p.x > pl.min.x and p.x < pl.max.x and p.z > pl.min.z and p.z < pl.max.z and pl.max.y <= p.y + 0.05:
+			if is_nan(best) or pl.max.y > best:
+				best = pl.max.y
+	return best
+
+
+## Is `b` standing on a CUBE GUY block (not on the stage or a floating platform)?
+static func on_block(b: Body, platforms: Array) -> bool:
+	if not b.grounded:
+		return false
+	var r := Tune.RADIUS
+	var real := false
+	var block := false
+	for pl: Phys.Plat in platforms:
+		if absf(b.pos.y - pl.max.y) > 0.01:
+			continue
+		if b.pos.x > pl.min.x - r and b.pos.x < pl.max.x + r and b.pos.z > pl.min.z - r and b.pos.z < pl.max.z + r:
+			if pl.cube:
+				block = true
+			else:
+				real = true
+	return block and not real
+
+
+## Every tick for a CUBE GUY: the placement cooldown, and the air stepping stone comes back once he stands on
+## real ground (the stage or a floating platform; a block doesn't count).
+static func cube_tick(b: Body, dt: float, platforms: Array) -> void:
+	if b.cube_cd > 0.0:
+		b.cube_cd = maxf(0.0, b.cube_cd - dt)
+	if b.slab_air and b.grounded and not on_block(b, platforms):
+		b.slab_air = false
+
+
+## Once, when a CUBE GUY move goes active: BOUNCE LEAP, BURROW DASH (ground / air), CUBE DROP.
+static func cube_active_fx(b: Body, m: Dictionary, yaw: float, dir: String) -> void:
+	var f := Combat.fwd_of(yaw)
+	if m.has("hop") and not b.used_up:                 # BOUNCE LEAP: once per trip into the air
+		b.used_up = true
+		b.vel = Vector3(f.x * m.hop.fwd, m.hop.up, f.z * m.hop.fwd)
+		b.grounded = false
+		b.root_t = 0.0
+		b.burrow_t = 0.0
+	if m.has("burrow"):
+		var bw: Dictionary = m.burrow
+		if bw.get("air", false):                       # the air dash: once per trip into the air
+			if not b.used_side and not b.grounded:
+				b.used_side = true
+				var sgn := 1.0 if dir == "right" else -1.0
+				var ang := deg_to_rad(bw.fwd_deg)
+				var r: Vector3 = (Combat.right_of(yaw) * sgn * cos(ang) + f * sin(ang)) * bw.speed
+				b.burrow_v = Vector3(r.x, -bw.down, r.z)
+				b.burrow_t = bw.time
+				b.burrow_air = true
+				b.vel = b.burrow_v
+				b.root_t = 0.0
+		elif b.grounded:                               # the ground dash: under the floor line, hits pass over him
+			b.burrow_v = f * bw.speed
+			b.burrow_t = bw.time
+			b.burrow_air = false
+			b.vel.x = b.burrow_v.x
+			b.vel.z = b.burrow_v.z
+			b.invuln = maxf(b.invuln, bw.time)
+			b.root_t = 0.0
+	if m.has("slam"):                                  # CUBE DROP: curl up and slam (Kit.slam_step does the rest)
+		b.vel = Vector3(b.vel.x * 0.2, -m.slam.speed, b.vel.z * 0.2)
+		b.blast_t = 0.0
+		b.burrow_t = 0.0
+		b.slam = true
+
+
+## A CUBE GUY's movement each tick, after walking/air control and before gravity: the BURROW DASH holds his
+## velocity. The ground dash stops at the stage's edge (never off it); when a dash ends it pops out with a burst
+## (proj fx "burrow" / "dive"). Returns true if it owns his flight this tick (no gravity).
+static func cube_move(b: Body, dt: float, platforms: Array, proj: Node, target: Body, yaw: float, fighter: String) -> bool:
+	if b.burrow_t <= 0.0:
+		return false
+	if b.hitstun > 0.0 or b.held_t > 0.0:              # hit out of it: no burst
+		b.burrow_t = 0.0
+		return false
+	b.burrow_t = maxf(0.0, b.burrow_t - dt)
+	var done := b.burrow_t <= 0.0
+	if b.burrow_air:
+		if b.grounded:
+			done = true                                # touched down: the dash ends here
+		else:
+			b.vel = b.burrow_v
+	else:
+		var h := Vector3(b.burrow_v.x, 0, b.burrow_v.z).normalized()
+		var ahead := b.pos + h * BURROW_EDGE + Vector3(0, 0.05, 0)
+		if not b.grounded or is_nan(ground_top(platforms, ahead)) or ground_top(platforms, ahead) < b.pos.y - 0.1:
+			done = true                                # the floor ends: stop at the edge, never go off it
+			b.vel.x = 0.0
+			b.vel.z = 0.0
+		else:
+			b.vel.x = b.burrow_v.x
+			b.vel.z = b.burrow_v.z
+	if done:
+		var air := b.burrow_air
+		b.burrow_t = 0.0
+		if air:
+			b.vel = b.burrow_v * 0.5
+		else:
+			b.vel.x *= 0.1
+			b.vel.z *= 0.1
+			b.vel.y = BURROW_POP
+			b.grounded = false
+		if proj:
+			proj.cast(b, yaw, 0.0, target, fighter, "fx", "dive" if air else "burrow")
+		return air
+	return b.burrow_air
+
+
+## CUBE GUY's recovery plan, for auto-players (the bot and the balance sim). Returns {yaw, act} with
+## act = "" | "dash" | "jump" | "leap" | "slab". `ready` = free to start a move; `pending` = the drag direction of
+## a move already under way (a BURROW DASH keeps its yaw while it winds up).
+##   0. standing on one of his blocks off the stage: jump toward home (everything is fresh again)
+##   1. BOUNCE LEAP first if he's falling more than -CUBE_LEAP_BELOW m below the lip while still clear of the
+##      stage's side (the air BURROW DASH slants down, so dashing in from down there ends under the stage)
+##   2. BURROW DASH if he's more than CUBE_DASH_OUT m out (yawed so its forward slant points home); after a
+##      BOUNCE LEAP it waits for the top of the leap so the dash doesn't throw the climb away
+##   3. double jump when falling below lip height
+##   4. SLAB DOWN under his feet (a stepping stone) when falling below lip height with the jump spent and room
+##      beside the stage for the block; landing on it gives the jump, leap and dash back
+##   5. BOUNCE LEAP when falling below lip height with nothing else left
+const CUBE_DASH_OUT := 2.0
+const CUBE_LEAP_BELOW := -2.0
+static func cube_recovery(b: Body, ready: bool, pending: String) -> Dictionary:
+	var lip := Vector3(clampf(b.pos.x, -STAGE_HALF.x, STAGE_HALF.x), 0.0, clampf(b.pos.z, -STAGE_HALF.y, STAGE_HALF.y))
+	var to := Vector3(lip.x - b.pos.x, 0, lip.z - b.pos.z)
+	var face := atan2(-to.x, -to.z) if to.length() > 0.05 else atan2(b.pos.x, b.pos.z)
+	var dash_yaw := face + PI / 2.0 - deg_to_rad(Fighters.BURROW_DIVE_R.burrow.fwd_deg)   # a right dash heads home
+	var out := {"yaw": face, "act": ""}
+	if pending == "right":
+		out.yaw = dash_yaw
+		return out
+	if not ready:
+		return out
+	var beyond := maxf(absf(b.pos.x) - STAGE_HALF.x, absf(b.pos.z) - STAGE_HALF.y)
+	var falling := b.vel.y < 0.0
+	var room := beyond > CUBE_SIZE / 2.0 + 0.05                # the stepping stone must not cut into the stage
+	if b.grounded:
+		out.act = "jump"
+	elif falling and b.pos.y < CUBE_LEAP_BELOW and not b.used_up and beyond > CUBE_SIZE / 2.0:
+		out.act = "leap"                                       # deep below the lip: climb first, out in the open
+	elif not b.used_side and beyond > CUBE_DASH_OUT and b.pos.y > -6.0 and not (b.used_up and b.vel.y > 1.0):
+		out.act = "dash"
+		out.yaw = dash_yaw
+	elif falling and b.pos.y < 1.0 and b.air_jumps < Tune.MAX_AIR_JUMPS:
+		out.act = "jump"
+	elif falling and b.pos.y < 0.5 and room and not b.slab_air and b.cube_cd <= 0.0:
+		out.act = "slab"
+	elif falling and b.pos.y < 1.0 and not b.used_up:
+		out.act = "leap"
 	return out

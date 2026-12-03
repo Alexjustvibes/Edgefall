@@ -121,7 +121,7 @@ func _ready() -> void:
 	var fi := args.find("--fighter")
 	if fi >= 0 and fi + 1 < args.size():
 		player.set_fighter(args[fi + 1])
-	var bf := args.find("--bot-fighter")              # dev: the bot plays "wizard", "bender", "spiderguy" or "captain"
+	var bf := args.find("--bot-fighter")              # dev: the bot plays "wizard", "bender", "spiderguy", "captain" or "cube"
 	if bf >= 0 and bf + 1 < args.size():
 		bot.set_fighter(args[bf + 1])
 	var i := args.find("--screenshot")

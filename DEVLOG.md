@@ -407,3 +407,29 @@ Two existing test lines change only because the roster grew: `spiderguy_test`'s 
 **Not done here:** nobody has played it yet, and there are no screenshots (headless).
 
 **Next:** 🧑 pick MASTER CAPTAIN GUY (and split screen) and judge the looks, the grenades' timing, the charge feel and whether the BARRIER reads clearly; then judge the SPIDER-GUY match-up (many timeouts).
+
+---
+
+## Bonus: CUBE GUY, a Sixth Fighter 🧱⛏️🤖
+**2026-12-03**
+
+A sixth fighter: **CUBE GUY** (`CUBE` on the HUD), a blocky builder-brawler made of plain boxes: mustard-yellow torso, a stone-grey square head with a pixel-grid face, moss-green legs. His left fist punches; his right hand works the CHIPPER, a stubby stone wedge, and does the building. Same controls as everyone else. The full moveset and every exact rule are in `design/CUBEGUY.md`.
+
+**What makes him different:**
+- **Blocks:** SLAB DOWN places a solid 1.5 m cube (cover that stops spells, and footing); in the air it's a stepping stone under your feet. STAIR RAISE builds a 3-step stair. Max 3 alive, 6 s each, 0.8 s cooldown, 14 hp, never placed inside anyone, a CHIP SWING breaks one in a hit.
+- **Moves:** BLOCK PUNCH, BRICK UPPERCUT, DIG STRIKE, CHIP SWING (ground); BLOCK PUNCH, CUBE HEADER, BRICK STOMP, CHIP SWING (air); BOUNCE LEAP (a ~7.3 m jump), BURROW DASH (under the floor line, hits pass over him, pops out with a 13% burst; in the air a short down-forward dash), and the signature **CUBE DROP** (curl into a cube, slam down: 14% spike, 12% cube-shaped shockwave, 3.2 m).
+- **CHIP SWING vs a BARRIER:** it isn't soaked and drains ×2 its damage from a CAPTAIN's BARRIER.
+- **Recovery:** BOUNCE LEAP, air BURROW DASH, double jump, and a stepping stone that gives everything back.
+
+**Built along the way:** blocks as `Phys.Plat`s flagged `cube` (projectiles.gd `place_blocks`, block hp/lifetime, melee and spells hitting blocks), `Kit.cube_active_fx` / `cube_move` / `cube_tick` / `cube_recovery`, a first-person rig and a box body with a curl-up block, HUD lines (`BLOCKS ■■□`, `BURROWING`, air tools), the menu and split-screen pick, and kit mode for the bot. Shared-code hooks act only when CUBE blocks exist or a CUBE move key is involved.
+
+**Bugs found on the way:**
+- **Recovery under the stage:** dashing in from 3+ m below the lip ended under the 3 m-thick stage (the dash slants down). Now he BOUNCE LEAPs first when deep, and waits for the top of the leap before dashing.
+- **Test harness:** the menu-cycling check built a real player inside `SceneTree._init`, where `_ready` never runs (no camera), so it threw script errors. The test now gives the player its camera; the game itself always adds players to the tree first.
+
+**Balance (same seeds):** auto-player vs the bot 7/8. Head-to-head (16 each): vs HAMMER 16/16, WIZARD 10/16, BENDER 11/16, SPIDER-GUY 7/16 (9 timeouts), CAPTAIN 6/16 (9 timeouts). He started at 0/16 vs all four; see the tuning history in `design/CUBEGUY.md`.
+
+**Tests:** new `tests/cubeguy_test.gd` (**47/47**): every move, every block rule, stairs (climbed with ordinary jumps), BOUNCE LEAP, BURROW DASH (travel, evasion, exit hit, edge stop, air version), CUBE DROP (spike, shockwave, radius), CHIP SWING vs a BARRIER, recovery from 6 / 12 / 9 m out, roster, menu cycling, the hammer bot hopping onto a block. `balance_sim.gd` gets a CUBE line and five CUBE head-to-head rows, appended; every existing line is byte-identical. The other test outputs are unchanged except the roster counts (`#4 of 6`, `#5 of 6`, a 6-fighter lap in versus_test, P2 still lands on the hammer) and the known noise (sfx timing, pad_test, versus_test's P2 flick line).
+
+**Next:** 🧑 pick CUBE GUY and judge the looks, block placement feel, BURROW DASH and CUBE DROP.
+

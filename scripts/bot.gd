@@ -47,8 +47,12 @@ var _sprinting := false
 # ---- kit mode: the bot can also play a ranged kit (the Bender, or the Wizard) instead of the hammer ----
 # fighter = "hammer" runs the prototype's bot exactly as before; anything else runs _kit_tick.
 const ROOT_REACT := 0.25         # s before a rooted bot jumps out of it
-const KIT_COLOR := {"hammer": "#d9534f", "wizard": "#5a3f9e", "bender": "#2c5f66", "spiderguy": "#2f353d", "captain": "#59626d"}
-const SPACING := {"bender": [3.5, 7.5], "spiderguy": [1.0, 2.4], "captain": [2.0, 4.5]}   # kit mode's favourite range (default 3-5.5 m)
+const KIT_COLOR := {"hammer": "#d9534f", "wizard": "#5a3f9e", "bender": "#2c5f66", "spiderguy": "#2f353d", "captain": "#59626d",
+	"cube": "#e2a93b"}
+const SPACING := {"bender": [3.5, 7.5], "spiderguy": [1.0, 2.4], "captain": [2.0, 4.5], "cube": [1.0, 2.2]}   # kit mode's favourite range (default 3-5.5 m)
+const CUBE_FEET := [7.8 / 8.0, 11.8 / 12.0]  # CUBE GUY's walk / sprint over everyone else's
+const CUBE_BURROW := 4.8                     # BURROW DASH (ground) carries him about this far
+const CUBE_DROP_REACH := 2.6                 # above them: CUBE DROP when this close (the shockwave reaches 3.2 m)
 const CAP_FEET := [7.6 / 8.0, 11.4 / 12.0]   # MASTER CAPTAIN GUY's walk / sprint over everyone else's
 const CAP_LUNGE := 3.6                       # ARC BLADE carries him this far: never start one that ends past the edge
 const SPG_FEET := [8.6 / 8.0, 12.6 / 12.0]   # SPIDER-GUY's walk / sprint over everyone else's
@@ -192,6 +196,9 @@ func set_fighter(f: String) -> void:
 	b.barrier = 0.0
 	if f == "captain":
 		Kit.cap_init(b)                  # heavy armor and a full BARRIER
+	b.cube_cd = 0.0                      # (switching away from CUBE GUY drops his build/burrow state)
+	b.slab_air = false
+	b.burrow_t = 0.0
 	if _body_mat:
 		_body_mat.albedo_color = Color(KIT_COLOR.get(f, "#d9534f"))
 
@@ -281,6 +288,8 @@ func tick(dt: float) -> void:
 		if a.phase == "windup" and a.t >= A.windup + TELL:
 			a.phase = "active"
 			a.t = 0.0
+			if projectiles != null and not projectiles.blocks.is_empty():   # CUBE GUY's blocks in reach take the swing
+				projectiles.melee_blocks(b, yaw, 0.0, "hammer", a.kind, a.dir)
 			Combat.attack_fx(b, a.kind, a.dir, yaw)
 			if aware and b.grounded and Vector2(dx, dz).length() > 1.8:   # they backed off: dash in with the swing
 				var f := Combat.fwd_of(yaw)
@@ -302,6 +311,9 @@ func tick(dt: float) -> void:
 
 	if b.root_t > 0.0:                      # ROOTED by a Bender: no walking; it jumps out after a beat
 		wish = _rooted(dt)
+	if projectiles != null and not projectiles.blocks.is_empty() and free and projectiles.block_in_way(b, wish):
+		b.vel.y = Tune.JUMP_V               # a CUBE GUY block in the way: hop onto it
+		b.grounded = false
 
 	# --- move (same rules as you) ---
 	var hv := Vector3(b.vel.x, 0, b.vel.z)
@@ -442,6 +454,9 @@ func _kit_tick(dt: float) -> void:
 		Kit.hunch_step(b, rival, projectiles, dt)   # HUNCH: a tell, and a sidestep every 8 s
 	elif fighter == "captain":
 		b.invuln = maxf(0.0, b.invuln - dt)          # THRUST DODGE's evasion wears off
+	elif fighter == "cube":
+		b.invuln = maxf(0.0, b.invuln - dt)          # BURROW DASH's evasion wears off
+		Kit.cube_tick(b, dt, platforms)              # block cooldown, the air stepping stone
 	var a := atk
 	var dx := target.pos.x - b.pos.x
 	var dz := target.pos.z - b.pos.z
@@ -450,6 +465,8 @@ func _kit_tick(dt: float) -> void:
 	var wish := Vector3()
 	var free := b.hitstun == 0.0
 	var recovering := not b.grounded and (off_main_stage(b) or b.pos.y < -0.5)
+	if fighter == "cube" and b.grounded and off_main_stage(b) and Kit.on_block(b, platforms):
+		recovering = true                            # standing on his own stepping stone off the stage: head home
 	_sprinting = false
 	if free:
 		var want_yaw := atan2(-dx, -dz)
@@ -477,6 +494,8 @@ func _kit_tick(dt: float) -> void:
 					_spider_pick(a, dist, dy)
 				elif fighter == "captain":
 					_captain_pick(a, dist, dy)
+				elif fighter == "cube":
+					_cube_pick(a, dist, dy)
 				else:
 					_wizard_pick(a, dist, dy)
 	elif a.phase != "idle":
@@ -490,6 +509,10 @@ func _kit_tick(dt: float) -> void:
 		_kit_swing(a, dt)
 	if b.root_t > 0.0:
 		wish = _rooted(dt)
+	if projectiles != null and not projectiles.blocks.is_empty() and free and not recovering \
+			and projectiles.block_in_way(b, wish):
+		b.vel.y = Tune.JUMP_V                        # a CUBE GUY block in the way: hop onto it
+		b.grounded = false
 	_kit_move(wish, dt, recovering)
 
 
@@ -504,6 +527,8 @@ func _kit_swing(a: Dictionary, dt: float) -> void:
 		if a.t >= A.windup + tell + a.get("hold", 0.0):     # hold = a CAPTAIN charging his ARC PISTOL
 			a.phase = "active"
 			a.t = 0.0
+			if projectiles != null and not projectiles.blocks.is_empty():   # CUBE GUY's blocks in reach take the swing
+				projectiles.melee_blocks(b, yaw, pitch, fighter, a.kind, a.dir)
 			if fighter == "captain":
 				b.charge = clampf(a.get("hold", 0.0) / Kit.CHARGE_FULL, 0.0, 1.0)
 			if m.has("proj") and projectiles:
@@ -515,6 +540,8 @@ func _kit_swing(a: Dictionary, dt: float) -> void:
 				Kit.silk_active_fx(b, m, yaw, pitch, platforms, a.dir)
 			elif fighter == "captain":
 				Kit.cap_active_fx(b, m, yaw, a.dir)
+			elif fighter == "cube":
+				Kit.cube_active_fx(b, m, yaw, a.dir)
 	elif a.phase == "active":
 		Kit.active_tick(b, m)
 		if not a.hit_done and not m.has("proj") and not m.has("nohit") and m.get("dmg", 0) > 0 \
@@ -555,6 +582,8 @@ func _kit_move(wish: Vector3, dt: float, recovering: bool) -> void:
 		top *= SPG_FEET[1] if (_sprinting or _dodge_t > 0.0) else SPG_FEET[0]
 	elif fighter == "captain":                          # heavier feet (7.6 / 11.4 vs 8 / 12)
 		top *= CAP_FEET[1] if (_sprinting or _dodge_t > 0.0) else CAP_FEET[0]
+	elif fighter == "cube":                             # (7.8 / 11.8 vs 8 / 12)
+		top *= CUBE_FEET[1] if (_sprinting or _dodge_t > 0.0) else CUBE_FEET[0]
 	if b.web_t > 0.0:
 		top *= Kit.WEB_SLOW
 	var cap := top if (b.grounded and b.hitstun == 0.0) else maxf(top, before - 4.0 * dt)
@@ -569,6 +598,8 @@ func _kit_move(wish: Vector3, dt: float, recovering: bool) -> void:
 		falls = not Kit.silk_move(b, dt, wish.normalized() if wish.length_squared() > 0.0 else wish, platforms)
 	elif fighter == "captain":                          # THRUST DODGE / ARC BLADE hold his velocity
 		falls = not Kit.cap_move(b, dt)
+	elif fighter == "cube":                             # BURROW DASH holds his velocity, then pops out
+		falls = not Kit.cube_move(b, dt, platforms, projectiles, target, yaw, fighter)
 	if b.blast_t > 0.0:
 		b.blast_t -= dt
 	elif falls:
@@ -599,11 +630,16 @@ func _kit_spacing(dist: float, dt: float) -> Vector3:
 		margin = SPG_EDGE_MARGIN                   # light and at KO %: don't get zoned near the edge
 	var near_edge := absf(b.pos.x) > STAGE.x - margin or absf(b.pos.z) > STAGE.y - margin
 	var w: Vector3
+	if fighter == "cube" and not b.grounded and target.pos.y < b.pos.y - 1.0:
+		return to.normalized()                     # CUBE GUY in the air above them: get on top for the CUBE DROP
 	if fighter == "spiderguy" and aware and dist > hi:
 		w = _aware_approach(to.normalized(), to, dist, dt)   # vs a caster: sprint in, zig-zag, around orbs
 		_sprinting = true
 	elif fighter == "captain" and dist > hi and rival != null and rival.get("fighter") in ["wizard", "bender"]:
 		w = _aware_approach(to.normalized(), to, dist, dt)   # CAPTAIN vs a caster: sprint in, zig-zag, around orbs
+		_sprinting = true
+	elif fighter == "cube" and dist > hi and rival != null and rival.get("fighter") != "hammer":
+		w = _aware_approach(to.normalized(), to, dist, dt)   # CUBE GUY vs anyone with shots: sprint in, zig-zag
 		_sprinting = true
 	elif dist > hi:
 		w = to.normalized()
@@ -627,6 +663,8 @@ func _kit_recover(a: Dictionary) -> Vector3:
 		return _spider_recover(a)
 	if fighter == "captain":
 		return _captain_recover(a)
+	if fighter == "cube":
+		return _cube_recover(a)
 	var home := Vector3(-b.pos.x, 0, -b.pos.z).normalized()
 	yaw = atan2(b.pos.x, b.pos.z)                           # face the stage
 	if a.phase != "idle" or b.hitstun > 0.0:
@@ -905,6 +943,94 @@ func _captain_pick(a: Dictionary, dist: float, dy: float) -> void:
 			_kit_start(a, "special", "down", 0.6)                 # ORBITAL DROP
 		elif dist < 10.0:
 			_kit_start(a, "normal", "neutral", 0.4)               # BURST CARBINE
+
+
+## CUBE GUY off the stage (Kit.cube_recovery decides): BURROW DASH toward home when far out, the double jump,
+## a SLAB DOWN stepping stone under his feet, BOUNCE LEAP; standing on his stone, he jumps toward home.
+func _cube_recover(a: Dictionary) -> Vector3:
+	var home := Vector3(-b.pos.x, 0, -b.pos.z).normalized()
+	var plan := Kit.cube_recovery(b, a.phase == "idle" and b.hitstun == 0.0, a.dir if a.phase != "idle" else "")
+	yaw = plan.yaw
+	if plan.act == "dash":
+		_kit_start(a, "special", "right", 0.3, false)             # BURROW DASH (air), yawed so it heads home
+	elif plan.act == "jump":
+		if b.grounded:                                            # off his stepping stone
+			b.vel.y = Tune.JUMP_V
+			b.grounded = false
+		else:
+			b.vel.y = Tune.AIR_JUMP_V
+			b.air_jumps += 1
+	elif plan.act == "slab":
+		_kit_start(a, "special", "neutral", 0.3, false)           # SLAB DOWN under his feet
+	elif plan.act == "leap":
+		_kit_start(a, "special", "up", 0.3, false)                # BOUNCE LEAP
+	return home
+
+
+## Would a ground BURROW DASH started now end on the stage? (It stops at the edge anyway; this keeps him off it.)
+func _cube_burrow_safe() -> bool:
+	var e := b.pos + Combat.fwd_of(yaw) * CUBE_BURROW
+	return absf(e.x) < STAGE.x - 1.5 and absf(e.z) < STAGE.y - 1.5
+
+
+## CUBE GUY: CHIP SWING toward the edge / DIG STRIKE / BLOCK PUNCH up close, BRICK UPPERCUT anti-air, BURROW DASH in
+## from mid range, SLAB DOWN cover against a caster, a BOUNCE LEAP onto them that ends in a CUBE DROP.
+func _cube_pick(a: Dictionary, dist: float, dy: float) -> void:
+	var roll: float = rand.call()
+	var caster: bool = rival != null and rival.get("fighter") in ["wizard", "bender", "captain"]
+	if b.grounded and not target.grounded and off_main_stage(target):
+		# they're recovering: meet them at the ledge with a swing
+		if dist < 2.5 and absf(dy) < 1.8:
+			_kit_start(a, "normal", _edge_side(), 0.4)            # CHIP SWING
+		elif dist < 1.8 and dy > 1.0 and dy < 2.6:
+			_kit_start(a, "normal", "up", 0.4)                    # BRICK UPPERCUT
+		return
+	if target.grounded and dy > 2.5 and dist < 5.0:              # they're up on a platform: jump up after them
+		if b.grounded:
+			b.vel.y = Tune.JUMP_V
+			b.grounded = false
+		elif b.vel.y < 1.0 and b.air_jumps < Tune.MAX_AIR_JUMPS:
+			b.vel.y = Tune.AIR_JUMP_V
+			b.air_jumps += 1
+		cooldown = 0.1
+		return
+	if b.grounded:
+		if not target.grounded and dy > 1.6 and dy < 4.0 and dist < 3.0:
+			if dy < 2.6 and dist < 1.8:
+				_kit_start(a, "normal", "up", 0.4)                # BRICK UPPERCUT: anti-air
+			else:
+				b.vel.y = Tune.JUMP_V                             # hop up after an airborne foe
+				b.grounded = false
+			return
+		if dist < 2.3 and absf(dy) < 1.5:
+			if dy > 0.8:
+				_kit_start(a, "normal", "up", 0.45)               # BRICK UPPERCUT
+			elif roll < 0.6:
+				_kit_start(a, "normal", _edge_side(), 0.45)       # CHIP SWING toward the edge
+			elif roll < 0.8:
+				_kit_start(a, "normal", "down", 0.45)             # DIG STRIKE
+			else:
+				_kit_start(a, "normal", "neutral", 0.3)           # BLOCK PUNCH
+		elif dy > 1.5 and dist < 1.8:
+			_kit_start(a, "normal", "up", 0.45)                   # BRICK UPPERCUT: anti-air
+		elif dist > 3.4 and dist < 6.2 and absf(dy) < 1.0 and roll < 0.75 and _cube_burrow_safe():
+			_kit_start(a, "special", "down", 0.5)                 # BURROW DASH under them, pop out
+		elif dist > 3.5 and dist < 7.0 and roll < 0.55 and target.grounded and not off_main_stage(target):
+			_kit_start(a, "special", "up", 0.2)                   # BOUNCE LEAP at them (then a CUBE DROP)
+		elif caster and dist > 6.0 and roll < 0.8 and b.cube_cd == 0.0 and projectiles and projectiles.block_count(b) < 2:
+			_kit_start(a, "special", "neutral", 0.3)              # SLAB DOWN: cover from their shots
+		elif dist < 4.5:
+			cooldown = 0.1                                        # step in for the CHIP SWING
+	else:
+		if dy < -1.0 and dist < CUBE_DROP_REACH and target.grounded == (dist > 1.3) and not off_main_stage(b) \
+				and not off_main_stage(target):
+			_kit_start(a, "special", "down", 0.6)                 # CUBE DROP: onto them, or the shockwave beside them
+		elif dist < 2.3 and absf(dy) < 2.0:
+			_kit_start(a, "normal", _edge_side() if roll < 0.6 else "neutral", 0.4)   # CHIP SWING / BLOCK PUNCH (air)
+		elif dy > 1.0 and dist < 1.8:
+			_kit_start(a, "normal", "up", 0.4)                    # CUBE HEADER
+		elif dy < -1.0 and dist < 2.0:
+			_kit_start(a, "normal", "down", 0.4)                  # BRICK STOMP
 
 
 func _wizard_pick(a: Dictionary, dist: float, dy: float) -> void:
