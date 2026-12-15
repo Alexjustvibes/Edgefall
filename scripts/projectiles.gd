@@ -31,7 +31,7 @@ signal grabbed(target: Body)
 signal struck(target: Body, kb: float, special: bool, dmg: float)   # same as hit, plus who got hit (split screen)
 
 const BODY_R := Tune.RADIUS        # fighters are capsules: radius 0.4, height 1.8
-const MAX_FX := 120                # cap for transient spell trail & impact burst nodes
+const MAX_FX := 180                # cap for transient spell trail & impact burst nodes
 
 var platforms: Array = []
 var live: Array = []                # active spells
@@ -121,6 +121,36 @@ func _process(dt: float) -> void:
 				var l := node as OmniLight3D
 				if l:
 					l.light_energy = f.energy * pow(1.0 - t, 2.2)
+			"chunk":
+				var vel: Vector3 = f.vel
+				vel.y += f.grav * step
+				vel *= maxf(0.0, 1.0 - f.drag * step)
+				f.vel = vel
+				node.position += vel * step
+				var spv: Vector3 = f.spin_v
+				node.rotate_x(spv.x * step)
+				node.rotate_y(spv.y * step)
+				node.rotate_z(spv.z * step)
+				var shrink := 1.0 - clampf((t - 0.52) / 0.48, 0.0, 1.0)
+				var base_s: Vector3 = f.s_vec
+				node.scale = base_s * maxf(0.03, shrink)
+				var mat: StandardMaterial3D = f.mat
+				if mat:
+					mat.albedo_color.a = (1.0 - clampf((t - 0.58) / 0.42, 0.0, 1.0)) * f.alpha
+			"shackle":
+				var tgt: Body = f.tgt
+				if tgt == null or tgt.root_t <= 0.0:
+					_spawn_shackle_break_fx(node.position, f.style)
+					node.queue_free()
+					_fx.remove_at(i)
+					continue
+				node.position = tgt.pos
+				var rise := clampf(f.age / 0.065, 0.0, 1.0)
+				var fade := clampf(tgt.root_t / 0.12, 0.25, 1.0)
+				node.scale = Vector3(1.0, maxf(0.08, rise * fade), 1.0)
+				var ring_n: Node3D = node.get_node_or_null("RuneRing")
+				if ring_n:
+					ring_n.rotation.y += 4.5 * step
 
 
 ## Cast a spell for `move` (owner body, facing yaw/pitch) at `target`.
@@ -305,6 +335,7 @@ func _tick_grenade(s: Dictionary, i: int, dt: float) -> void:
 				s.vel.x *= spec.keep
 				s.vel.z *= spec.keep
 				s.bounces = s.get("bounces", 0) + 1
+				_spawn_frag_bounce_fx(s.pos)
 			else:                                        # ... then rolls to a stop
 				s.vel.y = 0.0
 				s.vel.x *= maxf(0.0, 1.0 - 4.0 * dt)
@@ -328,6 +359,7 @@ func _stick(s: Dictionary, what: String) -> void:
 	s.stuck = what
 	s.stick_t = s.t
 	s.vel = Vector3()
+	_spawn_cling_stick_fx(s.pos, what == "foe")
 
 
 func _detonate(s: Dictionary) -> void:
@@ -344,6 +376,7 @@ func _detonate(s: Dictionary) -> void:
 			kyaw = atan2(-(tgt.pos.x - p.x), -(tgt.pos.z - p.z))   # blown away from the blast
 	s.boom_t = 0.0
 	s.vel = Vector3()
+	_spawn_grenade_boom_fx(s)
 	if hit_it:
 		var kb := Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter)
 		var dealt := float(Combat.move(s.fighter, s.kind, s.dir).dmg)
@@ -374,6 +407,7 @@ func gust(owner: Body, yaw: float, pitch: float) -> void:
 		s.acc = Vector3()
 		s.slung = true
 		s.life = (s.t - s.delay) + Kit.SLING_LIFE
+		_spawn_gust_sling_fx(s.pos, look)
 
 
 func tick(dt: float) -> void:
@@ -471,6 +505,11 @@ func tick(dt: float) -> void:
 					kb = Kit.yank(tgt, s.owner.pos, m.yank)
 			hit.emit(kb, Combat.is_special(s.kind), dealt, Combat.move_name(s.kind, s.dir, s.fighter))
 			struck.emit(tgt, kb, Combat.is_special(s.kind), dealt)
+			if m.get("root", 0.0) > 0.0 and tgt.root_t > 0.0:
+				var root_style: String = m.get("elem", "silk" if m.get("silk", false) else "stone")
+				_spawn_root_shackles_fx(tgt, root_style, tgt.root_t)
+			if m.has("yank"):
+				_spawn_reel_connect_fx(tgt.pos + Vector3(0, 1.0, 0), s.owner.pos + Vector3(0, Tune.EYE - 0.25, 0))
 			if s.shape != "icicles" and s.shape != "burst" and s.shape != "pillar":
 				done = true                       # a flying spell stops on the hit
 		if landed and not done:
@@ -664,6 +703,7 @@ func place_blocks(owner: Body, yaw: float, target: Body, spec: Dictionary, dir: 
 			"pos": Vector3(c.x, c.y, c.z), "color": spec.get("color", Fighters.CUBE_CLAY)}
 		blk.node = _make_block_visual(blk)
 		blocks.append(blk)
+		_spawn_block_place_fx(blk.pos, Color(blk.color))
 		placed += 1
 		var mine := 0
 		for blk2: Dictionary in blocks:
@@ -671,7 +711,7 @@ func place_blocks(owner: Body, yaw: float, target: Body, spec: Dictionary, dir: 
 		if mine > Kit.CUBE_MAX:                             # too many: his oldest goes
 			for k in blocks.size():
 				if blocks[k].owner == owner:
-					_remove_block(k)
+					_remove_block(k, true)
 					break
 	if placed > 0:
 		owner.cube_cd = Kit.CUBE_COOLDOWN
@@ -701,8 +741,11 @@ func _box_hits_solid(mn: Vector3, mx: Vector3) -> bool:
 	return false
 
 
-func _remove_block(k: int) -> void:
+func _remove_block(k: int, shatter := false) -> void:
 	var blk: Dictionary = blocks[k]
+	if shatter and is_inside_tree():
+		var bp: Vector3 = blk.pos
+		_spawn_block_shatter_fx(bp + Vector3(0, Kit.CUBE_SIZE * 0.5, 0), Color(blk.color), float(blk.hp) <= 0.0)
 	platforms.erase(blk.plat)
 	if blk.node:
 		blk.node.queue_free()
@@ -715,7 +758,7 @@ func _tick_blocks(dt: float) -> void:
 		var blk: Dictionary = blocks[k]
 		blk.t += dt
 		if blk.t >= blk.life or blk.hp <= 0.0:
-			_remove_block(k)
+			_remove_block(k, true)
 		else:
 			_update_block_visual(blk)
 
@@ -728,6 +771,8 @@ func _chip_at(p: Vector3, dmg: float) -> void:
 		if p.x > pl.min.x - e and p.x < pl.max.x + e and p.y > pl.min.y - e and p.y < pl.max.y + e \
 				and p.z > pl.min.z - e and p.z < pl.max.z + e:
 			blk.hp -= dmg
+			if is_inside_tree():
+				_spawn_block_chip_fx(p, Color(blk.color))
 			return
 
 
@@ -760,6 +805,9 @@ func melee_blocks(att: Body, yaw: float, pitch: float, fighter: String, kind: St
 			if to.length() > 0.05 and to.normalized().dot(look) < cone and centre.normalized().dot(look) < cone:
 				continue
 		blk.hp = 0.0 if m.get("chip", false) else blk.hp - float(m.dmg)
+		if is_inside_tree():
+			var bp: Vector3 = blk.pos
+			_spawn_block_chip_fx(bp + Vector3(0, Kit.CUBE_SIZE * 0.5, 0), Color(blk.color))
 		n += 1
 	return n
 
@@ -784,39 +832,132 @@ func block_count(owner: Body) -> int:
 	return n
 
 
-## A block: a flat-shaded clay cube with a darker rim; it darkens as it's chipped and blinks before it goes.
+## A Cube Guy block: chiseled beveled stone masonry panels, golden runic corner clasps,
+## carved relief medallions, and glowing emissive hairline fracture cracks that intensify as HP drops.
 func _make_block_visual(blk: Dictionary) -> Node3D:
 	if not is_inside_tree():
 		return null
+	_ensure_mesh_cache()
 	var S := Kit.CUBE_SIZE
+	var h := S * 0.5
+	var base_col := Color(blk.color)
 	var root := Node3D.new()
 	add_child(root)
+
+	# 1. Recessed carved inner stone masonry core (kept named "Body")
 	var body := MeshInstance3D.new()
 	body.name = "Body"
 	var bm := BoxMesh.new()
-	bm.size = Vector3(S, S, S)
+	bm.size = Vector3(S * 0.90, S * 0.90, S * 0.90)
 	body.mesh = bm
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(blk.color)
-	mat.roughness = 1.0
+	mat.albedo_color = base_col
+	mat.roughness = 0.88
+	mat.metallic = 0.06
 	body.material_override = mat
-	body.position.y = S / 2.0
+	body.position.y = h
 	root.add_child(body)
-	var rim := StandardMaterial3D.new()
-	rim.albedo_color = Color(blk.color).darkened(0.45)
-	rim.roughness = 1.0
-	for k in 4:                                                    # dark edge bars round the top and bottom
-		var bar := MeshInstance3D.new()
-		var bb := BoxMesh.new()
-		bb.size = Vector3(S + 0.02, 0.06, 0.06) if k % 2 == 0 else Vector3(0.06, 0.06, S + 0.02)
-		bar.mesh = bb
-		bar.material_override = rim
-		var off := S / 2.0 * (1.0 if k < 2 else -1.0)
-		bar.position = Vector3(0 if k % 2 == 0 else off, S - 0.03, off if k % 2 == 0 else 0)
-		root.add_child(bar)
-		var bar2 := bar.duplicate() as MeshInstance3D
-		bar2.position.y = 0.03
-		root.add_child(bar2)
+
+	# 2. Chiseled beveled outer masonry frame (12 stone edge beams framing the 1.5 m cube)
+	var frame_mat := StandardMaterial3D.new()
+	frame_mat.albedo_color = base_col.darkened(0.32)
+	frame_mat.roughness = 0.92
+	frame_mat.metallic = 0.08
+	var bar_w := 0.14
+	var edge_off := h - bar_w * 0.5
+	var bar_x := BoxMesh.new()
+	bar_x.size = Vector3(S, bar_w, bar_w)
+	var bar_z := BoxMesh.new()
+	bar_z.size = Vector3(bar_w, bar_w, S)
+	var bar_y := BoxMesh.new()
+	bar_y.size = Vector3(bar_w, S, bar_w)
+	for sy: float in [-1.0, 1.0]:
+		var py := h + sy * edge_off
+		for sz: float in [-1.0, 1.0]:
+			root.add_child(_mi(bar_x, frame_mat, Vector3(0.0, py, sz * edge_off)))
+		for sx: float in [-1.0, 1.0]:
+			root.add_child(_mi(bar_z, frame_mat, Vector3(sx * edge_off, py, 0.0)))
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.0, 1.0]:
+			root.add_child(_mi(bar_y, frame_mat, Vector3(sx * edge_off, h, sz * edge_off)))
+
+	# 3. Recessed carved masonry panel plates + ashlar chisel seams on each face
+	var panel_mat := StandardMaterial3D.new()
+	panel_mat.albedo_color = base_col.lightened(0.06)
+	panel_mat.roughness = 0.84
+	var panel_box := BoxMesh.new()
+	panel_box.size = Vector3(S * 0.64, S * 0.64, 0.04)
+	var seam_box := BoxMesh.new()
+	seam_box.size = Vector3(S * 0.84, 0.035, 0.02)
+	var face_p := S * 0.455
+	for k in 4:
+		var ang := k * PI * 0.5
+		var fdir := Vector3(sin(ang), 0.0, cos(ang))
+		var pnode := _mi(panel_box, panel_mat, Vector3(0, h, 0) + fdir * face_p, Vector3.ONE, Vector3(0, ang, 0))
+		root.add_child(pnode)
+		# Horizontal ashlar mortar seam
+		root.add_child(_mi(seam_box, frame_mat, Vector3(0, h, 0) + fdir * (face_p + 0.015), Vector3.ONE, Vector3(0, ang, 0)))
+	# Top stepped masonry cap plate
+	var top_panel := BoxMesh.new()
+	top_panel.size = Vector3(S * 0.66, 0.04, S * 0.66)
+	root.add_child(_mi(top_panel, panel_mat, Vector3(0, S - 0.025, 0)))
+
+	# 4. Golden runic corner clasps (all 8 corners) + carved golden face medallions
+	var clasp_mat := StandardMaterial3D.new()
+	clasp_mat.albedo_color = Color("#e8b343")
+	clasp_mat.metallic = 0.78
+	clasp_mat.roughness = 0.26
+	clasp_mat.emission_enabled = true
+	clasp_mat.emission = Color("#ffb838")
+	clasp_mat.emission_energy_multiplier = 0.42
+	var clasp_mesh := BoxMesh.new()
+	clasp_mesh.size = Vector3(0.21, 0.21, 0.21)
+	var c_off := h - 0.095
+	for sx: float in [-1.0, 1.0]:
+		for sy: float in [-1.0, 1.0]:
+			for sz: float in [-1.0, 1.0]:
+				root.add_child(_mi(clasp_mesh, clasp_mat, Vector3(sx * c_off, h + sy * c_off, sz * c_off)))
+	# Glowing golden runic emblem diamond on the 4 vertical faces + top center
+	var rune_mat := _glow_mat("#ffd266", 0.85, true)
+	var rune_box := BoxMesh.new()
+	rune_box.size = Vector3(0.18, 0.18, 0.025)
+	for k in 4:
+		var ang := k * PI * 0.5
+		var fdir := Vector3(sin(ang), 0.0, cos(ang))
+		root.add_child(_mi(rune_box, rune_mat, Vector3(0, h, 0) + fdir * (face_p + 0.025), Vector3.ONE, Vector3(0, ang, PI * 0.25)))
+	root.add_child(_mi(rune_box, rune_mat, Vector3(0, S + 0.004, 0), Vector3.ONE, Vector3(PI * 0.5, 0, PI * 0.25)))
+
+	# 5. Emissive fracture cracks (hidden at full HP; glow bright molten orange-gold as HP drops)
+	var cracks := Node3D.new()
+	cracks.name = "Cracks"
+	cracks.visible = false
+	root.add_child(cracks)
+	var crack_mat := StandardMaterial3D.new()
+	crack_mat.albedo_color = Color("#ff8820")
+	crack_mat.emission_enabled = true
+	crack_mat.emission = Color("#ff7a14")
+	crack_mat.emission_energy_multiplier = 1.4
+	crack_mat.roughness = 0.3
+	blk._crack_mat = crack_mat
+	var c_long := BoxMesh.new()
+	c_long.size = Vector3(S * 0.68, 0.045, 0.032)
+	var c_short := BoxMesh.new()
+	c_short.size = Vector3(S * 0.42, 0.036, 0.032)
+	var cf_off := face_p + 0.028
+	for k in 4:
+		var ang := k * PI * 0.5
+		var fdir := Vector3(sin(ang), 0.0, cos(ang))
+		var side := Vector3(cos(ang), 0.0, -sin(ang))
+		cracks.add_child(_mi(c_long, crack_mat, Vector3(0, h + 0.08, 0) + fdir * cf_off + side * 0.06,
+			Vector3.ONE, Vector3(0, ang, 0.58)))
+		cracks.add_child(_mi(c_short, crack_mat, Vector3(0, h - 0.14, 0) + fdir * cf_off - side * 0.12,
+			Vector3.ONE, Vector3(0, ang, -0.74)))
+		cracks.add_child(_mi(c_short, crack_mat, Vector3(0, h + 0.22, 0) + fdir * cf_off - side * 0.16,
+			Vector3.ONE, Vector3(0, ang, -0.35)))
+	# Top fracture lines
+	cracks.add_child(_mi(c_long, crack_mat, Vector3(0.06, S + 0.008, -0.04), Vector3.ONE, Vector3(PI * 0.5, 0.52, 0)))
+	cracks.add_child(_mi(c_short, crack_mat, Vector3(-0.14, S + 0.008, 0.14), Vector3.ONE, Vector3(PI * 0.5, -0.82, 0)))
+
 	root.position = blk.pos
 	return root
 
@@ -825,9 +966,27 @@ func _update_block_visual(blk: Dictionary) -> void:
 	var n: Node3D = blk.node
 	if n == null:
 		return
+	var pop := clampf(float(blk.t) / 0.08, 0.0, 1.0)
+	if pop < 1.0:
+		var ease_p := 1.0 - pow(1.0 - pop, 3.0)
+		n.scale = Vector3(lerpf(0.92, 1.0, ease_p), lerpf(0.28, 1.0, ease_p), lerpf(0.92, 1.0, ease_p))
+	else:
+		n.scale = Vector3.ONE
+	var dmg_frac := 1.0 - clampf(float(blk.hp) / Kit.CUBE_HP, 0.0, 1.0)
 	var body: MeshInstance3D = n.get_node("Body")
 	var mat := body.material_override as StandardMaterial3D
-	mat.albedo_color = Color(blk.color).darkened(0.5 * (1.0 - clampf(blk.hp / Kit.CUBE_HP, 0.0, 1.0)))
+	mat.albedo_color = Color(blk.color).darkened(0.45 * dmg_frac)
+	var cracks: Node3D = n.get_node_or_null("Cracks")
+	if cracks:
+		cracks.visible = dmg_frac > 0.02
+		if cracks.visible:
+			var cmat: StandardMaterial3D = blk.get("_crack_mat")
+			if cmat:
+				var pulse := 0.85 + 0.25 * sin(float(blk.t) * (10.0 + dmg_frac * 20.0))
+				var hot_col := Color("#ff9828").lerp(Color("#ffe26e"), dmg_frac)
+				cmat.albedo_color = hot_col
+				cmat.emission = hot_col
+				cmat.emission_energy_multiplier = (1.1 + dmg_frac * 3.4) * pulse
 	var left: float = blk.life - blk.t
 	n.visible = left > 0.8 or fmod(left, 0.2) > 0.07              # blinks in its last 0.8 s
 
@@ -894,6 +1053,121 @@ func _ensure_mesh_cache() -> void:
 
 	_mesh_cache.bolt_ring = _build_jagged_ring_mesh(24, 1.0, 0.22, 0.075, 11)
 	_mesh_cache.bolt_ring2 = _build_jagged_ring_mesh(20, 1.0, 0.26, 0.06, 37)
+	_mesh_cache.boulder = _build_boulder_mesh(17)
+	_mesh_cache.boulder2 = _build_boulder_mesh(43)
+	_mesh_cache.chunk = _build_chunk_mesh()
+	_mesh_cache.hex_ring = _build_poly_ring_mesh(6, 0.85, 1.0, 0.14, 0.0)
+	_mesh_cache.hex_disc = _build_poly_disc_mesh(6, 1.0, 0.045)
+	_mesh_cache.square_ring = _build_poly_ring_mesh(4, 0.80, 1.0, 0.18, PI * 0.25)
+
+	var canister := CylinderMesh.new()
+	canister.top_radius = 0.5
+	canister.bottom_radius = 0.5
+	canister.height = 1.0
+	canister.radial_segments = 8
+	canister.rings = 1
+	_mesh_cache.canister = canister
+
+	var cyl_seg := CylinderMesh.new()
+	cyl_seg.top_radius = 1.0
+	cyl_seg.bottom_radius = 1.0
+	cyl_seg.height = 1.0
+	cyl_seg.radial_segments = 6
+	cyl_seg.rings = 1
+	_mesh_cache.cyl_seg = cyl_seg
+
+
+func _build_boulder_mesh(seed_val: int) -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	# Faceted rocky polyhedron (top pole, upper ring, lower ring, bottom pole) with crisp flat normals
+	var top := Vector3(rng.randf_range(-0.15, 0.15), rng.randf_range(0.84, 1.08), rng.randf_range(-0.15, 0.15))
+	var bot := Vector3(rng.randf_range(-0.15, 0.15), -rng.randf_range(0.82, 1.05), rng.randf_range(-0.15, 0.15))
+	var segs := 7
+	var upper: Array[Vector3] = []
+	var lower: Array[Vector3] = []
+	for i in segs:
+		var a0 := float(i) / float(segs) * TAU
+		var a1 := a0 + TAU / float(segs * 2)
+		var r0 := rng.randf_range(0.76, 1.08)
+		var r1 := rng.randf_range(0.76, 1.08)
+		upper.append(Vector3(cos(a0) * r0, rng.randf_range(0.24, 0.52), sin(a0) * r0))
+		lower.append(Vector3(cos(a1) * r1, -rng.randf_range(0.24, 0.52), sin(a1) * r1))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in segs:
+		var nxt := (i + 1) % segs
+		var u0: Vector3 = upper[i]
+		var u1: Vector3 = upper[nxt]
+		var l0: Vector3 = lower[i]
+		var l1: Vector3 = lower[nxt]
+		st.add_vertex(top); st.add_vertex(u1); st.add_vertex(u0)
+		st.add_vertex(u0); st.add_vertex(u1); st.add_vertex(l0)
+		st.add_vertex(u1); st.add_vertex(l1); st.add_vertex(l0)
+		st.add_vertex(bot); st.add_vertex(l0); st.add_vertex(l1)
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_chunk_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top := Vector3(0.08, 0.72, -0.06)
+	var bot := Vector3(-0.06, -0.68, 0.08)
+	var ring: Array[Vector3] = [
+		Vector3(0.68, 0.14, 0.10),
+		Vector3(0.18, -0.10, 0.72),
+		Vector3(-0.62, 0.16, 0.24),
+		Vector3(-0.34, -0.14, -0.64),
+		Vector3(0.44, 0.08, -0.56),
+	]
+	var cnt := ring.size()
+	for i in cnt:
+		var a: Vector3 = ring[i]
+		var b: Vector3 = ring[(i + 1) % cnt]
+		st.add_vertex(top); st.add_vertex(b); st.add_vertex(a)
+		st.add_vertex(bot); st.add_vertex(a); st.add_vertex(b)
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_poly_ring_mesh(sides: int, inner_r: float, outer_r: float, half_h: float, phase: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in sides:
+		var a0 := phase + float(i) / float(sides) * TAU
+		var a1 := phase + float(i + 1) / float(sides) * TAU
+		var o0 := Vector3(cos(a0) * outer_r, 0.0, sin(a0) * outer_r)
+		var o1 := Vector3(cos(a1) * outer_r, 0.0, sin(a1) * outer_r)
+		var i0 := Vector3(cos(a0) * inner_r, 0.0, sin(a0) * inner_r)
+		var i1 := Vector3(cos(a1) * inner_r, 0.0, sin(a1) * inner_r)
+		st.add_vertex(o0); st.add_vertex(o1); st.add_vertex(i1)
+		st.add_vertex(o0); st.add_vertex(i1); st.add_vertex(i0)
+		var top0 := o0 + Vector3(0, half_h, 0)
+		var top1 := o1 + Vector3(0, half_h, 0)
+		var bot0 := o0 - Vector3(0, half_h, 0)
+		var bot1 := o1 - Vector3(0, half_h, 0)
+		st.add_vertex(bot0); st.add_vertex(bot1); st.add_vertex(top1)
+		st.add_vertex(bot0); st.add_vertex(top1); st.add_vertex(top0)
+	return st.commit()
+
+
+func _build_poly_disc_mesh(sides: int, radius: float, thickness: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var center := Vector3(0, thickness, 0)
+	for i in sides:
+		var a0 := float(i) / float(sides) * TAU
+		var a1 := float(i + 1) / float(sides) * TAU
+		var p0 := Vector3(cos(a0) * radius, thickness, sin(a0) * radius)
+		var p1 := Vector3(cos(a1) * radius, thickness, sin(a1) * radius)
+		var b0 := Vector3(cos(a0) * radius, 0.0, sin(a0) * radius)
+		var b1 := Vector3(cos(a1) * radius, 0.0, sin(a1) * radius)
+		st.add_vertex(center); st.add_vertex(p1); st.add_vertex(p0)
+		st.add_vertex(b0); st.add_vertex(b1); st.add_vertex(p1)
+		st.add_vertex(b0); st.add_vertex(p1); st.add_vertex(p0)
+	st.generate_normals()
+	return st.commit()
 
 
 func _build_jagged_ring_mesh(segs: int, radius: float, jag: float, width: float, seed_val: int) -> ArrayMesh:
@@ -1061,166 +1335,428 @@ func _make_visual(s: Dictionary) -> Node3D:
 		"grab":                                     # GRASPING HAND: arcane summoning rune circle + articulated 5-fingered spectral giant hand
 			_build_grab_visual(root, s, color)
 
-		"trap":                                         # SPIDER-GUY's tripline: a faint ring + crossed silk strands
-			var ring := MeshInstance3D.new()
-			ring.name = "Ring"
-			var rm2 := TorusMesh.new()
-			rm2.inner_radius = s.r - 0.06
-			rm2.outer_radius = s.r
-			ring.mesh = rm2
-			ring.material_override = _glow_mat(color, 0.6)
-			ring.position.y = 0.03
-			root.add_child(ring)
+		"trap":                                     # SPIDER-GUY's TRIPLINE: radial geometric web snare + glowing teal anchor nodes
+			var r_t: float = float(s.r)
+			var web := Node3D.new()
+			web.name = "Web"
+			web.position.y = 0.035
+			root.add_child(web)
+			# Concentric geometric web rings (outer snare perimeter, mid ring, hub ring)
+			var outer_r := _mi(_mesh_cache.hex_ring, _glow_mat("#28f0d4", 0.88, true, true), Vector3.ZERO, Vector3(r_t, 0.14, r_t))
+			outer_r.name = "OuterRing"
+			web.add_child(outer_r)
+			web.add_child(_mi(_mesh_cache.hex_ring, _glow_mat("#e8fff9", 0.72, true, true), Vector3(0, 0.01, 0), Vector3(r_t * 0.58, 0.10, r_t * 0.58)))
+			web.add_child(_mi(_mesh_cache.ring_thin, _glow_mat("#7ff0e0", 0.82), Vector3(0, 0.015, 0), Vector3(r_t * 0.22, 0.09, r_t * 0.22)))
+			# 6 radial taut silk spokes + 6 glowing electric-teal anchor nodes pinned into the floor
+			var spoke_mesh := BoxMesh.new()
+			spoke_mesh.size = Vector3(r_t * 1.98, 0.016, 0.026)
+			var spoke_mat := _glow_mat("#e8fff9", 0.76, false)
 			for k in 3:
-				var strand := MeshInstance3D.new()
-				var bm2 := BoxMesh.new()
-				bm2.size = Vector3(s.r * 2.0, 0.015, 0.03)
-				strand.mesh = bm2
-				strand.material_override = _glow_mat("#e8fff9", 0.55, false)
-				strand.position.y = 0.04
-				strand.rotation.y = k * PI / 3.0
-				root.add_child(strand)
-		"frag", "cling":                                 # MASTER CAPTAIN GUY's grenades + the flash when they go off
-			var shell := MeshInstance3D.new()
+				web.add_child(_mi(spoke_mesh, spoke_mat, Vector3(0, 0.012, 0), Vector3.ONE, Vector3(0, k * PI / 3.0, 0)))
+			var anchor_mat := _glow_mat("#28f5d8", 0.96, true)
+			var anchor_core := _glow_mat("#ffffff", 0.96, true)
+			for k in 6:
+				var a := k * TAU / 6.0
+				var ap := Vector3(cos(a) * r_t, 0.04, sin(a) * r_t)
+				web.add_child(_mi(_mesh_cache.diamond, anchor_mat, ap, Vector3(0.065, 0.095, 0.065)))
+				web.add_child(_mi(_mesh_cache.sphere_lo, anchor_core, ap + Vector3(0, 0.03, 0), Vector3.ONE * 0.045))
+				web.add_child(_mi(_mesh_cache.ring_thin, _glow_mat("#24f0d4", 0.72), Vector3(ap.x, 0.005, ap.z), Vector3(0.14, 0.08, 0.14)))
+			# Pulsing central snare core + armed radar pulse ring
+			var core_orb := _mi(_mesh_cache.sphere_lo, _glow_mat("#58ffea", 0.94), Vector3(0, 0.06, 0), Vector3(0.14, 0.07, 0.14))
+			core_orb.name = "Core"
+			web.add_child(core_orb)
+			var scan := _mi(_mesh_cache.ring_thin, _glow_mat("#28f5d8", 0.78), Vector3(0, 0.02, 0), Vector3(0.25, 0.10, 0.25))
+			scan.name = "Scan"
+			scan.visible = false
+			web.add_child(scan)
+			var tl := _light("#28f0d4", 1.8, 4.2)
+			tl.position = Vector3(0, 0.25, 0)
+			tl.name = "Light"
+			root.add_child(tl)
+
+		"frag", "cling":                            # MASTER CAPTAIN GUY's tactical grenades + armed blinking LED + plasma blast
+			var r_g: float = float(s.r)
+			var shell := Node3D.new()
 			shell.name = "Shell"
-			var gm2 := SphereMesh.new()
-			gm2.radius = s.r
-			gm2.height = s.r * (1.5 if s.shape == "frag" else 2.0)
-			gm2.radial_segments = 10
-			gm2.rings = 5
-			shell.mesh = gm2
-			if s.shape == "frag":                       # a dark slate body with a glowing orange band
-				var fm2 := StandardMaterial3D.new()
-				fm2.albedo_color = Color("#3a4048")
-				fm2.roughness = 0.6
-				fm2.metallic = 0.4
-				shell.material_override = fm2
-				var band := MeshInstance3D.new()
-				var bm3 := CylinderMesh.new()
-				bm3.top_radius = s.r * 1.02
-				bm3.bottom_radius = s.r * 1.02
-				bm3.height = s.r * 0.35
-				band.mesh = bm3
-				band.material_override = _glow_mat(color, 0.9)
-				shell.add_child(band)
-			else:                                       # a glowing charge: pale blue shell, white core
-				shell.material_override = _glow_mat(color, 0.75)
-				var core2 := MeshInstance3D.new()
-				var cm3 := SphereMesh.new()
-				cm3.radius = s.r * 0.45
-				cm3.height = s.r * 0.9
-				core2.mesh = cm3
-				core2.material_override = _glow_mat("#ffffff", 0.95)
-				shell.add_child(core2)
 			root.add_child(shell)
-			var flash := MeshInstance3D.new()            # the blast (hidden until it goes off)
-			flash.name = "Boom"
-			var bmesh := SphereMesh.new()
-			bmesh.radius = s.spec.blast
-			bmesh.height = s.spec.blast * 2.0
-			flash.mesh = bmesh
-			flash.material_override = _glow_mat("#ffb070", 0.5)
-			flash.visible = false
-			root.add_child(flash)
-		"shot" when s.spec.get("silk", false):          # SPIDER-GUY's silk: a pale glob, or a flat spread net
-			var glob := MeshInstance3D.new()
-			var gm := SphereMesh.new()
-			gm.radius = s.r * (0.9 if s.spec.get("net", false) else 0.6)
-			gm.height = gm.radius * (0.5 if s.spec.get("net", false) else 2.0)
-			gm.radial_segments = 8
-			gm.rings = 4
-			glob.mesh = gm
-			glob.material_override = _glow_mat(color, 0.8, false)
-			root.add_child(glob)
-			if s.spec.get("tether", false):              # REEL-IN: a line back to the hand that threw it
-				var line := MeshInstance3D.new()
-				line.name = "Line"
-				var lm := CylinderMesh.new()
-				lm.top_radius = 0.012
-				lm.bottom_radius = 0.012
-				lm.height = 1.0
-				lm.radial_segments = 6
-				line.mesh = lm
-				line.material_override = _glow_mat("#e8fff9", 0.8, false)
-				line.top_level = true
-				root.add_child(line)
-		"shot":
-			if s.spec.get("rock", false):               # stone: a solid, rough lump (lit, not glowing)
-				var rock := MeshInstance3D.new()
-				var rm := SphereMesh.new()
-				rm.radius = s.r * 0.85
-				rm.height = s.r * 1.5
-				rm.radial_segments = 6
-				rm.rings = 3
-				rock.mesh = rm
-				var mat := StandardMaterial3D.new()
-				mat.albedo_color = Color(color)
-				mat.roughness = 1.0
-				rock.material_override = mat
-				root.add_child(rock)
-			else:                                       # rime / cinder: a glowing streak
-				var head := MeshInstance3D.new()
-				var hm2 := SphereMesh.new()
-				hm2.radius = s.r * 0.55
-				hm2.height = s.r * 1.1
-				head.mesh = hm2
-				head.material_override = _glow_mat("#ffffff", 0.9)
+			var led_mat := _glow_mat("#ff3b24" if s.shape == "frag" else "#4be6ff", 0.96, true)
+			s._led_mat = led_mat
+			if s.shape == "frag":
+				# Faceted gunmetal octagonal tactical frag canister
+				var body_mat := StandardMaterial3D.new()
+				body_mat.albedo_color = Color("#343b45")
+				body_mat.roughness = 0.42
+				body_mat.metallic = 0.65
+				var cap_mat := StandardMaterial3D.new()
+				cap_mat.albedo_color = Color("#586370")
+				cap_mat.roughness = 0.36
+				cap_mat.metallic = 0.74
+				shell.add_child(_mi(_mesh_cache.canister, body_mat, Vector3.ZERO, Vector3(r_g * 1.85, r_g * 1.65, r_g * 1.85)))
+				shell.add_child(_mi(_mesh_cache.canister, cap_mat, Vector3(0, r_g * 0.84, 0), Vector3(r_g * 1.45, r_g * 0.34, r_g * 1.45)))
+				shell.add_child(_mi(_mesh_cache.canister, cap_mat, Vector3(0, -r_g * 0.84, 0), Vector3(r_g * 1.45, r_g * 0.34, r_g * 1.45)))
+				# Glowing amber tactical waist band + 4 armor ribs
+				shell.add_child(_mi(_mesh_cache.canister, _glow_mat("#ff8424", 0.92), Vector3.ZERO, Vector3(r_g * 1.98, r_g * 0.38, r_g * 1.98)))
+				var rib_mesh := BoxMesh.new()
+				rib_mesh.size = Vector3(r_g * 0.24, r_g * 1.35, r_g * 2.08)
+				for k in 2:
+					shell.add_child(_mi(rib_mesh, cap_mat, Vector3.ZERO, Vector3.ONE, Vector3(0, k * PI * 0.5, 0)))
+				# Blinking armed LED beacon on top
+				var led := _mi(_mesh_cache.sphere_lo, led_mat, Vector3(0, r_g * 1.08, 0), Vector3.ONE * (r_g * 0.42))
+				led.name = "Led"
+				shell.add_child(led)
+				var ll := _light("#ff5824", 1.8, 3.6)
+				ll.name = "LedLight"
+				ll.position = Vector3(0, r_g * 1.15, 0)
+				shell.add_child(ll)
+			else:
+				# Tactical metallic-blue Cling Charge plasma pod + 4 magnetic clamp prongs + glowing core
+				var pod_mat := StandardMaterial3D.new()
+				pod_mat.albedo_color = Color("#39495c")
+				pod_mat.roughness = 0.34
+				pod_mat.metallic = 0.72
+				shell.add_child(_mi(_mesh_cache.canister, pod_mat, Vector3.ZERO, Vector3(r_g * 2.05, r_g * 0.82, r_g * 2.05)))
+				shell.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat(color, 0.88), Vector3(0, r_g * 0.28, 0), Vector3(r_g * 0.78, r_g * 0.62, r_g * 0.78)))
+				shell.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#ffffff", 0.96), Vector3(0, r_g * 0.34, 0), Vector3.ONE * (r_g * 0.40)))
+				var prong_m := BoxMesh.new()
+				prong_m.size = Vector3(r_g * 0.26, r_g * 0.22, r_g * 0.78)
+				for k in 4:
+					var a := k * PI * 0.5 + PI * 0.25
+					shell.add_child(_mi(prong_m, _glow_mat("#6beeff", 0.88),
+						Vector3(cos(a) * r_g * 0.92, -r_g * 0.14, sin(a) * r_g * 0.92),
+						Vector3.ONE, Vector3(0.28, -a, 0)))
+				var led := _mi(_mesh_cache.hex_ring, led_mat, Vector3(0, r_g * 0.42, 0), Vector3(r_g * 1.32, 0.14, r_g * 1.32))
+				led.name = "Led"
+				shell.add_child(led)
+				var ll := _light("#5ce8ff", 2.0, 4.2)
+				ll.name = "LedLight"
+				ll.position = Vector3(0, r_g * 0.5, 0)
+				shell.add_child(ll)
+			# Detonation blast dome + outer ring (hidden until detonation)
+			var boom := Node3D.new()
+			boom.name = "Boom"
+			boom.visible = false
+			var b_col := "#ff9438" if s.shape == "frag" else "#6beeff"
+			var b_in := "#fff6d6" if s.shape == "frag" else "#ffffff"
+			var br: float = float(s.spec.blast)
+			boom.add_child(_mi(_mesh_cache.sphere, _glow_mat(b_in, 0.85), Vector3.ZERO, Vector3.ONE * (br * 0.58)))
+			boom.add_child(_mi(_mesh_cache.sphere, _glow_mat(b_col, 0.44), Vector3.ZERO, Vector3.ONE * br))
+			boom.add_child(_mi(_mesh_cache.ring, _glow_mat(b_col, 0.92), Vector3.ZERO, Vector3(br * 1.08, 0.24, br * 1.08)))
+			root.add_child(boom)
+
+		"shot" when s.spec.get("silk", false):      # SPIDER-GUY's silk shots: web-bolas, geometric snare net, glowing tether reel
+			var r_s: float = float(s.r)
+			if s.spec.get("net", false):
+				# Spreading geometric spider-web snare net
+				var net := Node3D.new()
+				net.name = "Spin"
+				root.add_child(net)
+				net.add_child(_mi(_mesh_cache.hex_ring, _glow_mat("#e8fff9", 0.90, true, true), Vector3.ZERO, Vector3(r_s * 0.96, 0.12, r_s * 0.96)))
+				net.add_child(_mi(_mesh_cache.hex_ring, _glow_mat("#28f0d4", 0.86, true, true), Vector3.ZERO, Vector3(r_s * 0.56, 0.10, r_s * 0.56)))
+				var spoke := BoxMesh.new()
+				spoke.size = Vector3(r_s * 1.9, 0.022, 0.032)
+				for k in 3:
+					net.add_child(_mi(spoke, _glow_mat("#f2fffc", 0.86, false), Vector3.ZERO, Vector3.ONE, Vector3(0, k * PI / 3.0, 0)))
+				for k in 6:
+					var a := k * TAU / 6.0
+					net.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#28f5d8", 0.96),
+						Vector3(cos(a) * r_s * 0.94, 0, sin(a) * r_s * 0.94), Vector3.ONE * (r_s * 0.13)))
+				net.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#ffffff", 0.96), Vector3.ZERO, Vector3.ONE * (r_s * 0.20)))
+				root.add_child(_light("#28f0d4", 1.8, 4.2))
+			elif s.spec.get("tether", false):
+				# REEL-IN: luminous electric-teal harpoon bolas + taut double-layer glowing silk tether
+				var head := Node3D.new()
+				head.name = "Spin"
 				root.add_child(head)
-				var trail := MeshInstance3D.new()
-				var tm2 := CylinderMesh.new()
-				tm2.top_radius = s.r * 0.6
-				tm2.bottom_radius = 0.0
-				tm2.height = 0.9
-				trail.mesh = tm2
-				trail.material_override = _glow_mat(color, 0.6)
-				trail.rotation.x = PI / 2
-				trail.position.z = 0.4
-				root.add_child(trail)
-		"pillar":
-			var col := MeshInstance3D.new()
+				head.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#ffffff", 0.98), Vector3.ZERO, Vector3.ONE * (r_s * 0.42)))
+				head.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#28f5d8", 0.72), Vector3.ZERO, Vector3.ONE * (r_s * 0.74)))
+				head.add_child(_mi(_mesh_cache.ring_thin, _glow_mat("#e8fff9", 0.92), Vector3.ZERO,
+					Vector3(r_s * 0.95, 0.14, r_s * 0.95), Vector3(PI * 0.5, 0, 0)))
+				for k in 4:
+					var a := k * PI * 0.5
+					head.add_child(_mi(_mesh_cache.crystal, _glow_mat("#48ffe8", 0.92),
+						Vector3(cos(a) * r_s * 0.45, sin(a) * r_s * 0.45, 0.12),
+						Vector3(r_s * 0.22, r_s * 0.85, r_s * 0.22), Vector3(PI * 0.5, 0, a)))
+				root.add_child(_light("#28f5d8", 2.2, 4.8))
+				# Taut double-layered glowing silk tether line + traveling energy pulse bead
+				var line := Node3D.new()
+				line.name = "Line"
+				line.top_level = true
+				var core_l := _mi(_mesh_cache.cyl_seg, _glow_mat("#ffffff", 0.96, true), Vector3.ZERO, Vector3(0.016, 1.0, 0.016))
+				core_l.name = "Core"
+				line.add_child(core_l)
+				var sheath_l := _mi(_mesh_cache.cyl_seg, _glow_mat("#28f0d4", 0.58, true), Vector3.ZERO, Vector3(0.044, 1.0, 0.044))
+				sheath_l.name = "Sheath"
+				line.add_child(sheath_l)
+				var pulse_l := _mi(_mesh_cache.sphere_lo, _glow_mat("#9effef", 0.96, true), Vector3.ZERO, Vector3(0.075, 0.16, 0.075))
+				pulse_l.name = "Pulse"
+				line.add_child(pulse_l)
+				root.add_child(line)
+			else:
+				# SILK SHOT: spinning luminous taut web-bolas
+				var bolas := Node3D.new()
+				bolas.name = "Spin"
+				root.add_child(bolas)
+				var sep := r_s * 0.72
+				bolas.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#ffffff", 0.96), Vector3(-sep, 0, 0), Vector3.ONE * (r_s * 0.42)))
+				bolas.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#ffffff", 0.96), Vector3(sep, 0, 0), Vector3.ONE * (r_s * 0.42)))
+				bolas.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#28f0d4", 0.62), Vector3(-sep, 0, 0), Vector3.ONE * (r_s * 0.62)))
+				bolas.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#28f0d4", 0.62), Vector3(sep, 0, 0), Vector3.ONE * (r_s * 0.62)))
+				var cord := BoxMesh.new()
+				cord.size = Vector3(sep * 2.0, 0.032, 0.032)
+				bolas.add_child(_mi(cord, _glow_mat("#6effec", 0.92), Vector3.ZERO))
+				bolas.add_child(_mi(_mesh_cache.ring_thin, _glow_mat("#e8fff9", 0.55), Vector3.ZERO,
+					Vector3(sep * 1.08, 0.08, sep * 1.08), Vector3(PI * 0.5, 0, 0)))
+				root.add_child(_light("#28f0d4", 1.6, 3.8))
+
+		"shot":
+			var m_shot := Combat.move(s.fighter, s.kind, s.dir)
+			var elem: String = m_shot.get("elem", "")
+			var r_sh: float = float(s.r)
+			if s.spec.get("rock", false) or elem == "stone":
+				# BENDER QUARRY BOULDER / QUARRY DROP: faceted rotating jagged boulder + gust-sling comet aura
+				var rock := Node3D.new()
+				rock.name = "Rock"
+				root.add_child(rock)
+				var rmat := StandardMaterial3D.new()
+				rmat.albedo_color = Color(color)
+				rmat.roughness = 0.92
+				rmat.metallic = 0.05
+				var rmat2 := StandardMaterial3D.new()
+				rmat2.albedo_color = Color(color).darkened(0.28)
+				rmat2.roughness = 0.96
+				rock.add_child(_mi(_mesh_cache.boulder, rmat, Vector3.ZERO, Vector3.ONE * (r_sh * 0.92)))
+				rock.add_child(_mi(_mesh_cache.boulder2, rmat2, Vector3(r_sh * 0.22, -r_sh * 0.14, r_sh * 0.16),
+					Vector3.ONE * (r_sh * 0.56), Vector3(0.6, 1.1, 0.4)))
+				# Subtle glowing mineral vein ring embedded on the stone
+				rock.add_child(_mi(_mesh_cache.hex_ring, _glow_mat("#e6b667", 0.45), Vector3.ZERO,
+					Vector3(r_sh * 0.88, 0.09, r_sh * 0.88), Vector3(0.45, 0.2, 0.35)))
+				# Blazing cyan-gold gust-sling comet aura (activates when slung by a gust!)
+				var sling_aura := Node3D.new()
+				sling_aura.name = "SlingAura"
+				sling_aura.visible = false
+				root.add_child(sling_aura)
+				sling_aura.add_child(_mi(_mesh_cache.cone, _glow_mat("#7cf2ff", 0.72), Vector3(0, 0, -r_sh * 0.38),
+					Vector3(r_sh * 1.18, r_sh * 1.9, r_sh * 1.18), Vector3(-PI * 0.5, 0, 0)))
+				sling_aura.add_child(_mi(_mesh_cache.cone, _glow_mat("#ffd866", 0.58), Vector3(0, 0, r_sh * 0.95),
+					Vector3(r_sh * 1.05, r_sh * 2.4, r_sh * 1.05), Vector3(PI * 0.5, 0, 0)))
+				var sr1 := _mi(_mesh_cache.ring, _glow_mat("#6beeff", 0.92), Vector3(0, 0, 0.12),
+					Vector3(r_sh * 1.38, 0.18, r_sh * 1.38), Vector3(PI * 0.5, 0, 0))
+				sr1.name = "SR1"
+				sling_aura.add_child(sr1)
+				var sr2 := _mi(_mesh_cache.ring, _glow_mat("#ffd866", 0.88), Vector3(0, 0, 0.55),
+					Vector3(r_sh * 1.12, 0.15, r_sh * 1.12), Vector3(PI * 0.5, 0, 0))
+				sr2.name = "SR2"
+				sling_aura.add_child(sr2)
+				sling_aura.add_child(_light("#7cf0ff", 3.0, 6.5))
+			elif elem == "rime":
+				if s.spec.has("patch"):
+					# RIME ROOT: spinning translucent jagged frost-hex crystal core
+					var core := Node3D.new()
+					core.name = "Spin"
+					root.add_child(core)
+					core.add_child(_mi(_mesh_cache.boulder, _glow_mat("#d4f6ff", 0.82, false), Vector3.ZERO, Vector3.ONE * (r_sh * 0.78)))
+					core.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#ffffff", 0.96), Vector3.ZERO, Vector3.ONE * (r_sh * 0.40)))
+					core.add_child(_mi(_mesh_cache.hex_ring, _glow_mat("#6beeff", 0.92, true, true), Vector3.ZERO,
+						Vector3(r_sh * 1.18, 0.14, r_sh * 1.18), Vector3(0.4, 0, 0.25)))
+					for k in 4:
+						var a := k * PI * 0.5
+						core.add_child(_mi(_mesh_cache.crystal, _glow_mat("#8ef2ff", 0.88),
+							Vector3(cos(a) * r_sh * 0.65, sin(a) * r_sh * 0.65, 0),
+							Vector3(r_sh * 0.24, r_sh * 1.05, r_sh * 0.24), Vector3(0, 0, a - PI * 0.5)))
+					root.add_child(_light("#7ceeff", 2.2, 5.2))
+				else:
+					# RIME DART / SLEET FAN: jagged glowing crystalline frost lance
+					var lance := Node3D.new()
+					lance.name = "Spin"
+					root.add_child(lance)
+					lance.add_child(_mi(_mesh_cache.crystal, _glow_mat("#ffffff", 0.98), Vector3(0, 0, -0.18),
+						Vector3(r_sh * 0.42, 0.88, r_sh * 0.42), Vector3(-PI * 0.5, 0, 0)))
+					lance.add_child(_mi(_mesh_cache.crystal, _glow_mat(color, 0.78), Vector3(0, 0, -0.12),
+						Vector3(r_sh * 0.72, 1.06, r_sh * 0.72), Vector3(-PI * 0.5, 0, 0)))
+					lance.add_child(_mi(_mesh_cache.cone, _glow_mat("#66e4ff", 0.68), Vector3(0, 0, 0.56),
+						Vector3(r_sh * 0.52, 0.92, r_sh * 0.52), Vector3(PI * 0.5, 0, 0)))
+					for k in 3:
+						var a := k * TAU / 3.0
+						lance.add_child(_mi(_mesh_cache.crystal, _glow_mat("#e6fbff", 0.90),
+							Vector3(cos(a) * r_sh * 0.44, sin(a) * r_sh * 0.44, 0.24),
+							Vector3(r_sh * 0.22, 0.46, r_sh * 0.22), Vector3(PI * 0.65, 0, a)))
+					root.add_child(_light("#7ceeff", 2.0, 4.6))
+			elif elem == "cinder":
+				# CINDER ARC / CINDER CURVE: blazing molten fire orb + twisting flame comet
+				root.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#fff8dc", 0.98), Vector3.ZERO, Vector3.ONE * (r_sh * 0.46)))
+				root.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#ff841a", 0.78), Vector3.ZERO, Vector3.ONE * (r_sh * 0.80)))
+				root.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#ff3800", 0.40), Vector3.ZERO, Vector3.ONE * (r_sh * 1.12)))
+				var flames := Node3D.new()
+				flames.name = "Spin"
+				root.add_child(flames)
+				for k in 3:
+					var a := k * TAU / 3.0
+					var c_t: String = ["#ff5210", "#ff9624", "#ffe47a"][k]
+					flames.add_child(_mi(_mesh_cache.cone, _glow_mat(c_t, 0.78),
+						Vector3(cos(a) * r_sh * 0.32, sin(a) * r_sh * 0.32, 0.44),
+						Vector3(r_sh * 0.38, 0.95 + k * 0.14, r_sh * 0.38), Vector3(PI * 0.5, 0, 0)))
+				flames.add_child(_mi(_mesh_cache.ring_thin, _glow_mat("#ffd866", 0.82), Vector3(0, 0, 0.10),
+					Vector3(r_sh * 1.08, 0.12, r_sh * 1.08), Vector3(PI * 0.5, 0, 0)))
+				root.add_child(_light("#ff7a1a", 2.6, 5.8))
+			elif elem == "gust":
+				# Swirling Gust wind spiral
+				var wind := Node3D.new()
+				wind.name = "Spin"
+				root.add_child(wind)
+				wind.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#eafff4", 0.88), Vector3.ZERO, Vector3.ONE * (r_sh * 0.52)))
+				wind.add_child(_mi(_mesh_cache.ring, _glow_mat("#6be8b8", 0.88), Vector3(0, 0, -0.10),
+					Vector3(r_sh * 1.10, 0.14, r_sh * 1.10), Vector3(PI * 0.5, 0, 0)))
+				wind.add_child(_mi(_mesh_cache.ring, _glow_mat("#ffffff", 0.82), Vector3(0, 0, 0.28),
+					Vector3(r_sh * 0.86, 0.12, r_sh * 0.86), Vector3(PI * 0.42, 0.3, 0.2)))
+				root.add_child(_light("#8ef7cc", 2.0, 4.8))
+			elif s.has("charge"):
+				# MASTER CAPTAIN GUY's ARC PISTOL: crackling overcharged plasma bolt + spinning electric rings
+				var chg := clampf(float(s.get("charge", 0.0)), 0.0, 1.0)
+				root.add_child(_mi(_mesh_cache.sphere, _glow_mat("#ffffff", 0.98), Vector3.ZERO, Vector3.ONE * (r_sh * 0.48)))
+				root.add_child(_mi(_mesh_cache.sphere, _glow_mat("#5ce8ff", 0.74), Vector3.ZERO, Vector3.ONE * (r_sh * 0.82)))
+				root.add_child(_mi(_mesh_cache.sphere, _glow_mat("#349eff", 0.34), Vector3.ZERO, Vector3.ONE * (r_sh * 1.12)))
+				root.add_child(_mi(_mesh_cache.cone, _glow_mat("#6beeff", 0.70), Vector3(0, 0, 0.45 + chg * 0.35),
+					Vector3(r_sh * 0.68, 0.95 + chg * 0.75, r_sh * 0.68), Vector3(PI * 0.5, 0, 0)))
+				var arcs := Node3D.new()
+				arcs.name = "Arcs"
+				root.add_child(arcs)
+				var a0 := _mi(_mesh_cache.bolt_ring, _glow_mat("#7ceeff", 0.94, true, true), Vector3.ZERO,
+					Vector3.ONE * (r_sh * (1.02 + chg * 0.25)), Vector3(0.4, 0.0, 0.2))
+				a0.name = "A0"
+				arcs.add_child(a0)
+				var a1 := _mi(_mesh_cache.bolt_ring2, _glow_mat("#fff699" if chg > 0.6 else "#ffffff", 0.90, true, true), Vector3.ZERO,
+					Vector3.ONE * (r_sh * (0.86 + chg * 0.28)), Vector3(1.3, 0.5, -0.4))
+				a1.name = "A1"
+				arcs.add_child(a1)
+				var al := _light("#5ce8ff", 2.2 + chg * 1.8, 5.0 + chg * 3.0)
+				al.name = "Light"
+				root.add_child(al)
+			elif s.fighter == "captain":
+				# MASTER CAPTAIN GUY's BURST CARBINE: high-velocity glowing amber-white tracer slug
+				root.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#ffffff", 0.98), Vector3(0, 0, -0.18),
+					Vector3(r_sh * 0.42, r_sh * 0.42, r_sh * 1.15)))
+				root.add_child(_mi(_mesh_cache.cone, _glow_mat("#ffaa38", 0.86), Vector3(0, 0, 0.46),
+					Vector3(r_sh * 0.58, 1.38, r_sh * 0.58), Vector3(PI * 0.5, 0, 0)))
+				root.add_child(_mi(_mesh_cache.cone, _glow_mat("#fff4cc", 0.92), Vector3(0, 0, 0.22),
+					Vector3(r_sh * 0.30, 0.92, r_sh * 0.30), Vector3(PI * 0.5, 0, 0)))
+				root.add_child(_mi(_mesh_cache.ring_thin, _glow_mat("#ff9428", 0.78), Vector3(0, 0, -0.06),
+					Vector3(r_sh * 0.92, 0.10, r_sh * 0.92), Vector3(PI * 0.5, 0, 0)))
+				root.add_child(_light("#ffb44a", 1.8, 4.0))
+			else:
+				# Fallback glowing streak
+				root.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#ffffff", 0.95), Vector3.ZERO, Vector3.ONE * (r_sh * 0.55)))
+				root.add_child(_mi(_mesh_cache.cone, _glow_mat(color, 0.72), Vector3(0, 0, 0.42),
+					Vector3(r_sh * 0.62, 0.95, r_sh * 0.62), Vector3(PI * 0.5, 0, 0)))
+
+		"pillar":                                   # BENDER's QUARRY PILLAR: cracked-earth rune warning + layered jagged stone monolith
+			var r_p: float = float(s.r)
+			var h_p: float = float(s.spec.height)
+			# 1. Layered jagged stone monolith (pivoted at floor y=0 so scale.y erupts cleanly upward!)
+			var col := Node3D.new()
 			col.name = "Column"
-			var bm := BoxMesh.new()
-			bm.size = Vector3(s.r * 1.5, s.spec.height, s.r * 1.5)
-			col.mesh = bm
-			var smat := StandardMaterial3D.new()
-			smat.albedo_color = Color(color)
-			smat.roughness = 1.0
-			col.material_override = smat
-			col.position.y = s.spec.height / 2.0
 			root.add_child(col)
-			var warn := MeshInstance3D.new()             # the warning ring on the floor
+			var st_main := StandardMaterial3D.new()
+			st_main.albedo_color = Color(color)
+			st_main.roughness = 0.94
+			var st_dark := StandardMaterial3D.new()
+			st_dark.albedo_color = Color(color).darkened(0.32)
+			st_dark.roughness = 0.96
+			var st_hi := StandardMaterial3D.new()
+			st_hi.albedo_color = Color(color).lightened(0.10)
+			st_hi.roughness = 0.88
+			# Rugged broad hexagonal base plinth
+			var base_cyl := CylinderMesh.new()
+			base_cyl.top_radius = r_p * 0.84
+			base_cyl.bottom_radius = r_p * 1.08
+			base_cyl.height = h_p * 0.24
+			base_cyl.radial_segments = 6
+			col.add_child(_mi(base_cyl, st_dark, Vector3(0, h_p * 0.12, 0)))
+			# Main tapered hexagonal chiseled stone monolith shaft
+			var shaft := CylinderMesh.new()
+			shaft.top_radius = r_p * 0.62
+			shaft.bottom_radius = r_p * 0.86
+			shaft.height = h_p * 0.84
+			shaft.radial_segments = 6
+			col.add_child(_mi(shaft, st_main, Vector3(0, h_p * 0.48, 0)))
+			# Jagged faceted crown slabs
+			col.add_child(_mi(_mesh_cache.boulder, st_hi, Vector3(0, h_p * 0.88, 0), Vector3(r_p * 0.72, h_p * 0.18, r_p * 0.72)))
+			# 4 protruding angled jagged stone ribs + glowing earthen fracture seams
+			for k in 4:
+				var a := k * PI * 0.5 + 0.35
+				var rh := h_p * (0.48 + 0.14 * float(k % 2))
+				col.add_child(_mi(_mesh_cache.crystal, st_dark,
+					Vector3(cos(a) * r_p * 0.56, rh * 0.46, sin(a) * r_p * 0.56),
+					Vector3(r_p * 0.36, rh, r_p * 0.36), Vector3(sin(a) * 0.18, a, -cos(a) * 0.18)))
+				# Glowing amber earth-vein seam running up the monolith
+				var seam := BoxMesh.new()
+				seam.size = Vector3(0.055, h_p * 0.72, 0.055)
+				col.add_child(_mi(seam, _glow_mat("#ffbe55", 0.85),
+					Vector3(cos(a + 0.4) * r_p * 0.72, h_p * 0.46, sin(a + 0.4) * r_p * 0.72),
+					Vector3.ONE, Vector3(0, a, 0.06)))
+			# 2. Glowing cracked-earth warning rune ring on the floor
+			var warn := Node3D.new()
 			warn.name = "Mark"
-			var wm := CylinderMesh.new()
-			wm.top_radius = s.r + 0.2
-			wm.bottom_radius = s.r + 0.2
-			wm.height = 0.03
-			warn.mesh = wm
-			warn.material_override = _glow_mat("#ffcf8a", 0.55)
+			warn.position.y = 0.035
 			root.add_child(warn)
-		"patch":
-			var ice := MeshInstance3D.new()
-			var im := CylinderMesh.new()
-			im.top_radius = s.r
-			im.bottom_radius = s.r
-			im.height = 0.04
-			ice.mesh = im
-			ice.material_override = _glow_mat(color, 0.45, false)
-			ice.position.y = 0.03
-			root.add_child(ice)
-		"burst" when s.spec.get("cube", false):         # CUBE GUY's shockwaves: a glowing cube + a square on the floor
-			var box := MeshInstance3D.new()
-			var bxm := BoxMesh.new()
-			bxm.size = Vector3.ONE * s.r * 1.1
-			box.mesh = bxm
-			box.material_override = _glow_mat(color, 0.45)
-			root.add_child(box)
-			var square := MeshInstance3D.new()
-			var sqm := BoxMesh.new()
-			sqm.size = Vector3(s.r * 2.0, 0.05, s.r * 2.0)
-			square.mesh = sqm
-			square.material_override = _glow_mat(color, 0.35)
-			square.position.y = -float(s.spec.get("up", 0.0)) + 0.03
-			root.add_child(square)
+			var w_out := _mi(_mesh_cache.hex_ring, _glow_mat("#ffbe55", 0.92, true, true), Vector3.ZERO, Vector3(r_p + 0.24, 0.14, r_p + 0.24))
+			w_out.name = "OuterRing"
+			warn.add_child(w_out)
+			var w_in := _mi(_mesh_cache.hex_ring, _glow_mat("#ff8424", 0.82, true, true), Vector3(0, 0.01, 0), Vector3(r_p * 0.64, 0.10, r_p * 0.64))
+			w_in.name = "InnerRing"
+			warn.add_child(w_in)
+			var crack_m := BoxMesh.new()
+			crack_m.size = Vector3((r_p + 0.15) * 2.0, 0.02, 0.055)
+			for k in 3:
+				warn.add_child(_mi(crack_m, _glow_mat("#ffd47a", 0.86), Vector3(0, 0.012, 0), Vector3.ONE, Vector3(0, k * PI / 3.0, 0)))
+			warn.add_child(_mi(_mesh_cache.hex_disc, _glow_mat("#b86224", 0.38, false), Vector3(0, -0.01, 0), Vector3(r_p + 0.16, 0.6, r_p + 0.16)))
+			warn.add_child(_light("#ffa838", 2.0, 4.6))
+
+		"patch":                                    # BENDER's RIME ROOT ice patch: shimmering translucent crystalline frost-hex field
+			var r_i: float = float(s.r)
+			var slab := _mi(_mesh_cache.hex_disc, _glow_mat("#aeeeff", 0.44, false), Vector3(0, 0.015, 0), Vector3(r_i, 0.9, r_i))
+			slab.name = "Slab"
+			root.add_child(slab)
+			root.add_child(_mi(_mesh_cache.hex_disc, _glow_mat("#e6fbff", 0.34, true), Vector3(0, 0.048, 0), Vector3(r_i * 0.72, 0.5, r_i * 0.72)))
+			var rim := _mi(_mesh_cache.hex_ring, _glow_mat("#8ef4ff", 0.90, true, true), Vector3(0, 0.052, 0), Vector3(r_i, 0.12, r_i))
+			rim.name = "Rim"
+			root.add_child(rim)
+			var inner_hex := _mi(_mesh_cache.hex_ring, _glow_mat("#d8faff", 0.72, true, true), Vector3(0, 0.056, 0), Vector3(r_i * 0.56, 0.08, r_i * 0.56), Vector3(0, PI / 6.0, 0))
+			inner_hex.name = "InnerHex"
+			root.add_child(inner_hex)
+			# Crisp geometric frost lattice ribs + perimeter crystalline ice clusters
+			var rib_m := BoxMesh.new()
+			rib_m.size = Vector3(r_i * 1.92, 0.018, 0.042)
+			for k in 3:
+				root.add_child(_mi(rib_m, _glow_mat("#e6fbff", 0.68), Vector3(0, 0.055, 0), Vector3.ONE, Vector3(0, k * PI / 3.0, 0)))
+			for k in 6:
+				var a := k * TAU / 6.0
+				var p_c := Vector3(cos(a) * r_i * 0.86, 0.08, sin(a) * r_i * 0.86)
+				root.add_child(_mi(_mesh_cache.crystal, _glow_mat("#d8f8ff", 0.80, false), p_c,
+					Vector3(0.11, 0.24 + 0.08 * float(k % 2), 0.11), Vector3(sin(a) * 0.42, a, -cos(a) * 0.42)))
+			var pl := _light("#8ef0ff", 1.4, 4.4)
+			pl.position = Vector3(0, 0.35, 0)
+			root.add_child(pl)
+
+		"burst" when s.spec.get("cube", false):     # CUBE GUY's CUBE DROP / BURROW DASH: seismic golden-stone shockwave
+			var r_c: float = float(s.r)
+			var floor_y := -float(s.spec.get("up", 0.0)) + 0.05
+			var core := Node3D.new()
+			core.name = "CoreBox"
+			root.add_child(core)
+			var bm_in := BoxMesh.new()
+			bm_in.size = Vector3.ONE * (r_c * 0.72)
+			core.add_child(_mi(bm_in, _glow_mat("#fff4c4", 0.72)))
+			var bm_out := BoxMesh.new()
+			bm_out.size = Vector3.ONE * (r_c * 1.12)
+			core.add_child(_mi(bm_out, _glow_mat(color, 0.44)))
+			# Nested beveled square seismic shockwave rings surging along the ground
+			var r1 := _mi(_mesh_cache.square_ring, _glow_mat("#ffd866", 0.94, true, true), Vector3(0, floor_y, 0), Vector3(r_c * 1.05, 0.28, r_c * 1.05))
+			r1.name = "Ring1"
+			root.add_child(r1)
+			var r2 := _mi(_mesh_cache.square_ring, _glow_mat(color, 0.84, true, true), Vector3(0, floor_y + 0.12, 0), Vector3(r_c * 0.78, 0.22, r_c * 0.78), Vector3(0, PI * 0.25, 0))
+			r2.name = "Ring2"
+			root.add_child(r2)
+			root.add_child(_light("#ffb838", 3.6, 7.8))
 			root.rotation.y = s.yaw
 
 		"ball":                                     # FIREBALL vs MANA SHOT
@@ -1257,19 +1793,54 @@ func _make_visual(s: Dictionary) -> Node3D:
 				fl.name = "Light"
 				root.add_child(fl)
 
-		"burst":                                    # ARCANE POP / MANA BURST / BLAST-OFF: plasma sphere + concentric expanding rings
-			var fiery := color == "#ffb35a"
-			var accent := "#ff6b1a" if fiery else "#66ecff"
-			root.add_child(_mi(_mesh_cache.sphere, _glow_mat("#ffffff", 0.98), Vector3.ZERO, Vector3.ONE * (s.r * 0.42)))
-			root.add_child(_mi(_mesh_cache.sphere, _glow_mat(color, 0.68), Vector3.ZERO, Vector3.ONE * (s.r * 0.78)))
-			root.add_child(_mi(_mesh_cache.sphere, _glow_mat(accent, 0.32), Vector3.ZERO, Vector3.ONE * (s.r * 1.04)))
-			var r1 := _mi(_mesh_cache.ring, _glow_mat(accent, 0.9), Vector3.ZERO, Vector3(s.r * 1.15, 0.18, s.r * 1.15))
-			r1.name = "Ring1"
-			root.add_child(r1)
-			var r2 := _mi(_mesh_cache.ring, _glow_mat(color, 0.82), Vector3.ZERO, Vector3(s.r * 0.92, 0.16, s.r * 0.92), Vector3(PI * 0.42, 0.3, 0.2))
-			r2.name = "Ring2"
-			root.add_child(r2)
-			root.add_child(_light(color, 3.2, 6.8))
+		"burst":                                    # ARCANE POP / MANA BURST / BLAST-OFF / GALE HOP / QUARRY SLAM / ORBITAL DROP
+			var m_b := Combat.move(s.fighter, s.kind, s.dir)
+			var b_elem: String = m_b.get("elem", "")
+			var r_b: float = float(s.r)
+			if b_elem == "gust":
+				# BENDER's GALE HOP takeoff gust: swirling jade-white concentric wind rings
+				root.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#eafff4", 0.72), Vector3.ZERO, Vector3(r_b * 0.58, r_b * 0.24, r_b * 0.58)))
+				var r1 := _mi(_mesh_cache.ring, _glow_mat("#5ee8b5", 0.92), Vector3.ZERO, Vector3(r_b * 1.08, 0.20, r_b * 1.08))
+				r1.name = "Ring1"
+				root.add_child(r1)
+				var r2 := _mi(_mesh_cache.ring_thin, _glow_mat("#ffffff", 0.86), Vector3(0, 0.16, 0), Vector3(r_b * 0.84, 0.14, r_b * 0.84), Vector3(0.22, 0.3, -0.18))
+				r2.name = "Ring2"
+				root.add_child(r2)
+				root.add_child(_light("#7cf5c8", 2.8, 6.2))
+			elif b_elem == "stone":
+				# BENDER's QUARRY SLAM shockwave: earthen amber-stone hex shockwave rings + jagged spikes
+				root.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#ffe4a8", 0.78), Vector3.ZERO, Vector3(r_b * 0.52, r_b * 0.28, r_b * 0.52)))
+				var r1 := _mi(_mesh_cache.hex_ring, _glow_mat("#ffbe55", 0.92, true, true), Vector3.ZERO, Vector3(r_b * 1.05, 0.24, r_b * 1.05))
+				r1.name = "Ring1"
+				root.add_child(r1)
+				var r2 := _mi(_mesh_cache.hex_ring, _glow_mat("#c9945a", 0.82, true, true), Vector3(0, 0.12, 0), Vector3(r_b * 0.80, 0.18, r_b * 0.80), Vector3(0, PI / 6.0, 0))
+				r2.name = "Ring2"
+				root.add_child(r2)
+				root.add_child(_light("#ffae4a", 3.2, 7.0))
+			elif s.fighter == "captain":
+				# MASTER CAPTAIN GUY's ORBITAL DROP shockwave: tactical plasma orange & cyan hex shockwaves
+				root.add_child(_mi(_mesh_cache.sphere, _glow_mat("#ffffff", 0.96), Vector3.ZERO, Vector3.ONE * (r_b * 0.44)))
+				root.add_child(_mi(_mesh_cache.sphere, _glow_mat("#ff9438", 0.62), Vector3.ZERO, Vector3.ONE * (r_b * 0.82)))
+				var r1 := _mi(_mesh_cache.hex_ring, _glow_mat("#5ce8ff", 0.92, true, true), Vector3.ZERO, Vector3(r_b * 1.12, 0.22, r_b * 1.12))
+				r1.name = "Ring1"
+				root.add_child(r1)
+				var r2 := _mi(_mesh_cache.ring, _glow_mat("#ff8c24", 0.88), Vector3(0, 0.14, 0), Vector3(r_b * 0.92, 0.18, r_b * 0.92), Vector3(0.28, 0.2, -0.22))
+				r2.name = "Ring2"
+				root.add_child(r2)
+				root.add_child(_light("#ff9c38", 3.6, 7.8))
+			else:
+				var fiery := color == "#ffb35a"
+				var accent := "#ff6b1a" if fiery else "#66ecff"
+				root.add_child(_mi(_mesh_cache.sphere, _glow_mat("#ffffff", 0.98), Vector3.ZERO, Vector3.ONE * (r_b * 0.42)))
+				root.add_child(_mi(_mesh_cache.sphere, _glow_mat(color, 0.68), Vector3.ZERO, Vector3.ONE * (r_b * 0.78)))
+				root.add_child(_mi(_mesh_cache.sphere, _glow_mat(accent, 0.32), Vector3.ZERO, Vector3.ONE * (r_b * 1.04)))
+				var r1 := _mi(_mesh_cache.ring, _glow_mat(accent, 0.9), Vector3.ZERO, Vector3(r_b * 1.15, 0.18, r_b * 1.15))
+				r1.name = "Ring1"
+				root.add_child(r1)
+				var r2 := _mi(_mesh_cache.ring, _glow_mat(color, 0.82), Vector3.ZERO, Vector3(r_b * 0.92, 0.16, r_b * 0.92), Vector3(PI * 0.42, 0.3, 0.2))
+				r2.name = "Ring2"
+				root.add_child(r2)
+				root.add_child(_light(color, 3.2, 6.8))
 
 		"wave":                                     # RIPPLING FIRE: sculpted jagged flame pillars with yellow cores & orange tips
 			var pillars := Node3D.new()
@@ -1492,15 +2063,27 @@ func _update_visual(s: Dictionary) -> void:
 		"burst":
 			var k := clampf(age / s.life, 0.0, 1.0)
 			var ease_k := 1.0 - pow(1.0 - k, 2.2)
-			n.scale = Vector3.ONE * (0.42 + ease_k * 0.92)
 			var r1: Node3D = n.get_node_or_null("Ring1")
 			var r2: Node3D = n.get_node_or_null("Ring2")
-			if r1:
-				r1.rotation.y = s.t * 12.0
-				r1.scale = Vector3(s.r * (0.9 + ease_k * 0.7), 0.18 * (1.0 - k * 0.7), s.r * (0.9 + ease_k * 0.7))
-			if r2:
-				r2.rotation.z = -s.t * 14.0
-				r2.scale = Vector3(s.r * (0.75 + ease_k * 0.65), 0.16 * (1.0 - k * 0.7), s.r * (0.75 + ease_k * 0.65))
+			if s.spec.get("cube", false):
+				# CUBE GUY's seismic golden-stone shockwave: surging square rings + twisting core cube
+				n.scale = Vector3.ONE * (0.55 + ease_k * 0.65)
+				var core_b: Node3D = n.get_node_or_null("CoreBox")
+				if core_b:
+					core_b.rotation.y = s.t * 8.0
+					core_b.scale = Vector3.ONE * (1.15 - k * 0.55)
+				if r1:
+					r1.scale = Vector3(float(s.r) * (0.65 + ease_k * 0.75), 0.28 * (1.0 - k * 0.68), float(s.r) * (0.65 + ease_k * 0.75))
+				if r2:
+					r2.scale = Vector3(float(s.r) * (0.52 + ease_k * 0.68), 0.22 * (1.0 - k * 0.68), float(s.r) * (0.52 + ease_k * 0.68))
+			else:
+				n.scale = Vector3.ONE * (0.42 + ease_k * 0.92)
+				if r1:
+					r1.rotation.y = s.t * 12.0
+					r1.scale = Vector3(float(s.r) * (0.9 + ease_k * 0.7), 0.18 * (1.0 - k * 0.7), float(s.r) * (0.9 + ease_k * 0.7))
+				if r2:
+					r2.rotation.z = -s.t * 14.0
+					r2.scale = Vector3(float(s.r) * (0.75 + ease_k * 0.65), 0.16 * (1.0 - k * 0.7), float(s.r) * (0.75 + ease_k * 0.65))
 
 		"grab":                                    # summoning rune mark -> erupting giant spectral hand -> binding hold
 			n.position = s.base                    # everything is drawn relative to the floor mark
@@ -1568,44 +2151,172 @@ func _update_visual(s: Dictionary) -> void:
 				_spawn_ring_fx(s.base + Vector3(0, 0.08, 0), Basis.IDENTITY, 0.35, 1.85, 0.18, 0.03, 0.28, Color("#c96bff"), 0.9, 6.0)
 			n.scale = Vector3.ONE
 
-		"pillar":                                  # warning ring, then the column punches up and sinks back
+		"pillar":                                  # cracked-earth rune warning -> erupting jagged stone monolith + rock dust
 			var col: Node3D = n.get_node("Column")
-			var rise := clampf(age / 0.06, 0.0, 1.0) if age >= 0.0 else 0.0
-			var fade := clampf((s.life - age) / 0.1, 0.0, 1.0)
-			col.scale = Vector3(1, maxf(0.01, rise * fade), 1)
-			col.position.y = s.spec.height * col.scale.y / 2.0
-			(n.get_node("Mark") as Node3D).visible = age < 0.05
-		"frag", "cling":                           # blinks faster as the fuse runs down; then the blast flash
+			var warn: Node3D = n.get_node("Mark")
+			var rise := clampf(age / 0.055, 0.0, 1.0) if age >= 0.0 else 0.0
+			var fade := clampf((s.life - age) / 0.10, 0.0, 1.0)
+			col.visible = rise > 0.0
+			col.scale = Vector3(1.0, maxf(0.01, rise * fade), 1.0)
+			warn.visible = age < 0.08
+			if warn.visible:
+				var charge := clampf(float(s.t) / maxf(0.01, float(s.delay)), 0.0, 1.0)
+				warn.scale = Vector3.ONE * (0.72 + 0.28 * charge + sin(float(s.t) * (18.0 + charge * 26.0)) * 0.05)
+				var w_out: Node3D = warn.get_node_or_null("OuterRing")
+				var w_in: Node3D = warn.get_node_or_null("InnerRing")
+				if w_out:
+					w_out.rotation.y = float(s.t) * (2.5 + charge * 5.0)
+				if w_in:
+					w_in.rotation.y = -float(s.t) * (3.5 + charge * 6.5)
+			if age >= 0.0 and not s.get("_pillar_erupt", false):
+				s._pillar_erupt = true
+				_spawn_pillar_erupt_fx(s.pos, float(s.r), float(s.spec.height), Color(s.spec.get("color", "#8f7a5c")))
+
+		"frag", "cling":                           # tumbling tactical canister + accelerating blinking LED -> blast ring
 			var shell: Node3D = n.get_node("Shell")
 			var boom: Node3D = n.get_node("Boom")
 			if s.has("boom_t"):
 				shell.visible = false
 				boom.visible = true
-				boom.scale = Vector3.ONE * (0.3 + 0.7 * clampf(s.boom_t / BOOM_SHOW, 0.0, 1.0))
+				var bt := clampf(float(s.boom_t) / BOOM_SHOW, 0.0, 1.0)
+				boom.scale = Vector3.ONE * (0.35 + 0.78 * (1.0 - pow(1.0 - bt, 2.2)))
 			else:
 				var left := Kit.fuse_left(s)
-				shell.scale = Vector3.ONE * (1.0 + (0.25 if fmod(left, 0.3 if left > 0.4 else 0.1) < 0.05 else 0.0))
-		"patch":                                   # melts away in its last half-second
-			n.scale = Vector3.ONE * clampf((s.life - s.t) / 0.5, 0.05, 1.0)
-		"trap":                                    # armed: brighter; fades in its last half-second
-			var armed: bool = s.t >= s.delay
-			n.scale = Vector3.ONE * (1.0 if armed else 0.6 + 0.4 * s.t / maxf(0.01, s.delay)) \
-				* clampf((s.life + s.delay - s.t) / 0.5, 0.05, 1.0)
-		"shot":                                   # Bender / Spider-Guy / Captain rounds: point along the way it's flying
+				var period := 0.28 if left > 0.45 else 0.09
+				var blink_on := fmod(maxf(0.0, left), period) < period * 0.45
+				shell.scale = Vector3.ONE * (1.16 if blink_on else 1.0)
+				if s.stuck == "" and (s.vel as Vector3).length_squared() > 0.2:
+					var spd: float = (s.vel as Vector3).length()
+					shell.rotation = Vector3(float(s.t) * spd * 0.9, float(s.t) * 6.5, float(s.t) * spd * 0.55)
+				var led: Node3D = shell.get_node_or_null("Led")
+				var ll: OmniLight3D = shell.get_node_or_null("LedLight")
+				var lmat: StandardMaterial3D = s.get("_led_mat")
+				if led:
+					led.scale = Vector3.ONE * ((1.45 if blink_on else 0.72) if s.shape == "frag" else (1.12 if blink_on else 0.92))
+				if lmat:
+					if s.shape == "frag":
+						lmat.albedo_color = Color("#ff3b24", 0.98) if blink_on else Color("#6e1a10", 0.45)
+					else:
+						lmat.albedo_color = (Color("#ff4438", 0.98) if (s.stuck != "" and blink_on) else Color("#5ce8ff", 0.92 if blink_on else 0.45))
+				if ll:
+					ll.light_energy = (3.4 if left < 0.45 else 2.2) if blink_on else 0.35
+
+		"patch":                                   # shimmering crystalline frost-hex field + subtle hovering frost sparkles
+			var fade_p := clampf((float(s.life) - float(s.t)) / 0.5, 0.05, 1.0)
+			var pulse_p := 1.0 + sin(float(s.t) * 6.5) * 0.025
+			n.scale = Vector3(fade_p * pulse_p, fade_p, fade_p * pulse_p)
+			var inner_h: Node3D = n.get_node_or_null("InnerHex")
+			if inner_h:
+				inner_h.rotation.y = float(s.t) * 0.85
+			if float(s.t) >= float(s.get("_vfx_next", 0.0)):
+				s._vfx_next = float(s.t) + 0.18
+				var ang := randf() * TAU
+				var rad := randf() * float(s.r) * 0.85
+				var sp_pos: Vector3 = (s.pos as Vector3) + Vector3(cos(ang) * rad, 0.10, sin(ang) * rad)
+				_spawn_puff_fx(sp_pos, Vector3(randf_range(-0.25, 0.25), randf_range(0.55, 1.25), randf_range(-0.25, 0.25)),
+					0.55, 0.065, 0.01, Color("#aef5ff"), 0.88, true, 0.0, 1.8, 7.5, "diamond")
+				if randf() < 0.55:
+					_spawn_puff_fx(sp_pos + Vector3(0, 0.05, 0), Vector3(randf_range(-0.35, 0.35), 0.35, randf_range(-0.35, 0.35)),
+						0.65, 0.22, 0.52, Color("#d8f8ff"), 0.24, false, 0.0, 2.2)
+
+		"trap":                                    # radial geometric web snare: arms bright neon-teal with pulsing sensor
+			var armed: bool = float(s.t) >= float(s.delay)
+			var arm_s := 1.0 if armed else 0.58 + 0.42 * float(s.t) / maxf(0.01, float(s.delay))
+			var fade_t := clampf((float(s.life) + float(s.delay) - float(s.t)) / 0.5, 0.05, 1.0)
+			n.scale = Vector3.ONE * arm_s * fade_t
+			var web: Node3D = n.get_node_or_null("Web")
+			if web:
+				var core_orb: Node3D = web.get_node_or_null("Core")
+				if core_orb:
+					var cp := 0.85 + 0.35 * sin(float(s.t) * (10.0 if armed else 4.0))
+					core_orb.scale = Vector3(0.14 * cp, 0.07 * cp, 0.14 * cp)
+				var scan: Node3D = web.get_node_or_null("Scan")
+				if scan:
+					scan.visible = armed
+					if armed:
+						var phase := fmod(float(s.t) * 1.4, 1.0)
+						var sr := lerpf(0.18, float(s.r) * 0.96, phase)
+						scan.scale = Vector3(sr, 0.10 * (1.0 - phase * 0.7), sr)
+			var tl: OmniLight3D = n.get_node_or_null("Light")
+			if tl:
+				tl.light_energy = (2.1 + sin(float(s.t) * 9.0) * 0.5) if armed else 0.75
+			if armed and float(s.t) >= float(s.get("_vfx_next", 0.0)):
+				s._vfx_next = float(s.t) + 0.34
+				var a_idx := randi() % 6
+				var a := float(a_idx) * TAU / 6.0
+				var np: Vector3 = (s.pos as Vector3) + Vector3(cos(a) * float(s.r), 0.10, sin(a) * float(s.r))
+				_spawn_puff_fx(np, Vector3(0, randf_range(0.7, 1.4), 0), 0.36, 0.055, 0.01, Color("#48ffe8"), 0.88, true, 0.0, 2.0, 8.0, "diamond")
+
+		"shot":                                   # Bender / Spider-Guy / Captain shots: animated spin, sling aura, trails & tether
 			if s.has("rel"):                       # a BURST CARBINE round: hidden until it leaves the gun
-				n.visible = s.t >= s.delay
-			if s.vel.length() > 0.01:
-				n.look_at(s.pos + s.vel, Vector3.UP if absf(s.vel.normalized().y) < 0.99 else Vector3.FORWARD)
-			n.scale = Vector3.ONE * clampf(age / 0.06, 0.3, 1.0)
-			if n.has_node("Line"):                 # REEL-IN's line: from the thrower's wrist to the glob
-				var line: MeshInstance3D = n.get_node("Line")
-				var from: Vector3 = s.owner.pos + Vector3(0, Tune.EYE - 0.25, 0)
-				var d: Vector3 = s.pos - from
-				line.visible = d.length() > 0.1
+				var was_vis := n.visible
+				n.visible = float(s.t) >= float(s.delay)
+				if n.visible and not was_vis and not s.get("_muzzle_fx", false):
+					s._muzzle_fx = true
+					_spawn_carbine_muzzle_fx(s.pos, s.vel)
+			if (s.vel as Vector3).length_squared() > 0.0001:
+				n.basis = _basis_along(s.vel)
+			var pop_s := clampf(age / 0.055, 0.32, 1.0)
+			if s.spec.get("net", false):
+				# Snare Net unfurls wide as it arcs
+				var unfurl := lerpf(0.55, 1.15, clampf(age / 0.22, 0.0, 1.0))
+				n.scale = Vector3(unfurl, 1.0, unfurl)
+			else:
+				n.scale = Vector3.ONE * pop_s
+			var rock: Node3D = n.get_node_or_null("Rock")
+			if rock:
+				var slung: bool = s.get("slung", false)
+				var sp_mult := 2.4 if slung else 1.0
+				rock.rotation = Vector3(float(s.t) * 6.5 * sp_mult, float(s.t) * 4.8 * sp_mult, float(s.t) * 3.2 * sp_mult)
+				var aura: Node3D = n.get_node_or_null("SlingAura")
+				if aura:
+					aura.visible = slung
+					if slung:
+						var sr1: Node3D = aura.get_node_or_null("SR1")
+						var sr2: Node3D = aura.get_node_or_null("SR2")
+						if sr1:
+							sr1.rotation.z = float(s.t) * 18.0
+						if sr2:
+							sr2.rotation.z = -float(s.t) * 22.0
+			var spin_n: Node3D = n.get_node_or_null("Spin")
+			if spin_n:
+				if s.spec.get("net", false):
+					spin_n.rotation.y = float(s.t) * 11.0
+				else:
+					spin_n.rotation.z = float(s.t) * 18.0
+			var arcs: Node3D = n.get_node_or_null("Arcs")
+			if arcs:
+				var snap := floorf(float(s.t) * 26.0) * 0.72
+				var a0: Node3D = arcs.get_node_or_null("A0")
+				var a1: Node3D = arcs.get_node_or_null("A1")
+				if a0:
+					a0.rotation = Vector3(0.4 + snap * 0.5, float(s.t) * 12.0, 0.2 + snap * 0.3)
+				if a1:
+					a1.rotation = Vector3(1.3 - float(s.t) * 10.5, 0.5 + snap * 0.6, -0.4 + float(s.t) * 9.0)
+			if n.has_node("Line"):                 # REEL-IN's glowing double-layer silk tether + traveling pulse
+				var line: Node3D = n.get_node("Line")
+				var from: Vector3 = (s.owner.pos as Vector3) + Vector3(0, Tune.EYE - 0.25, 0)
+				var d: Vector3 = (s.pos as Vector3) - from
+				var dist := d.length()
+				line.visible = dist > 0.1
 				if line.visible:
-					line.global_transform = Transform3D(Basis.looking_at(d.normalized(),
-						Vector3.UP if absf(d.normalized().y) < 0.99 else Vector3.FORWARD) * Basis(Vector3.RIGHT, PI / 2) \
-						* Basis.from_scale(Vector3(1, d.length(), 1)), from + d * 0.5)
+					var line_b := Basis.looking_at(d.normalized(),
+						Vector3.UP if absf(d.normalized().y) < 0.99 else Vector3.FORWARD) * Basis(Vector3.RIGHT, PI * 0.5)
+					line.global_transform = Transform3D(line_b, from + d * 0.5)
+					var core_l: Node3D = line.get_node_or_null("Core")
+					var sheath_l: Node3D = line.get_node_or_null("Sheath")
+					var pulse_l: Node3D = line.get_node_or_null("Pulse")
+					if core_l:
+						core_l.scale = Vector3(0.016, dist, 0.016)
+					if sheath_l:
+						var th := 0.042 + sin(float(s.t) * 32.0) * 0.010
+						sheath_l.scale = Vector3(th, dist, th)
+					if pulse_l:
+						var p_u := fmod(float(s.t) * 9.0, 1.0) - 0.5
+						pulse_l.position = Vector3(0, p_u * dist, 0)
+			if age >= 0.0 and n.visible and float(s.t) >= float(s.get("_vfx_next", 0.0)):
+				s._vfx_next = float(s.t) + (0.022 if s.get("slung", false) else 0.032)
+				_spawn_trail_shot(s)
 
 		"stream":                                   # WATER STREAM: scrolling foam rings + hydro splashes
 			if s.vel.length_squared() > 0.0001:
@@ -1711,17 +2422,33 @@ func _reg_fx(entry: Dictionary) -> void:
 	_fx.append(entry)
 
 
-func _spawn_ring_fx(pos: Vector3, b: Basis, s0: float, s1: float, th0: float, th1: float, life: float, col: Color, alpha: float, spin: float) -> void:
+func _spawn_ring_fx(pos: Vector3, b: Basis, s0: float, s1: float, th0: float, th1: float, life: float, col: Color, alpha: float, spin: float, mesh_key := "ring") -> void:
 	if not is_inside_tree():
 		return
 	_ensure_mesh_cache()
-	var m := _glow_mat_col(col, alpha, true)
-	var mi := _mi(_mesh_cache.ring, m, pos)
+	var m := _glow_mat_col(col, alpha, true, mesh_key != "ring")
+	var mi := _mi(_mesh_cache[mesh_key], m, pos)
 	mi.basis = b
 	mi.scale = Vector3(s0, th0, s0)
 	add_child(mi)
 	_reg_fx({"kind": "ring", "node": mi, "mat": m, "age": 0.0, "life": life,
 		"s0": s0, "s1": s1, "th0": th0, "th1": th1, "alpha": alpha, "spin": spin})
+
+
+func _spawn_chunk_fx(pos: Vector3, vel: Vector3, life: float, s_vec: Vector3, col: Color, alpha: float, grav: float, drag: float) -> void:
+	if not is_inside_tree():
+		return
+	_ensure_mesh_cache()
+	var m := StandardMaterial3D.new()
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(col.r, col.g, col.b, alpha)
+	m.roughness = 0.90
+	m.metallic = 0.06
+	var mi := _mi(_mesh_cache.chunk, m, pos, s_vec, Vector3(randf() * TAU, randf() * TAU, randf() * TAU))
+	add_child(mi)
+	var spin_v := Vector3(randf_range(-10.0, 10.0), randf_range(-10.0, 10.0), randf_range(-10.0, 10.0))
+	_reg_fx({"kind": "chunk", "node": mi, "mat": m, "age": 0.0, "life": life,
+		"vel": vel, "s_vec": s_vec, "alpha": alpha, "grav": grav, "drag": drag, "spin_v": spin_v})
 
 
 func _spawn_spark_fx(pos: Vector3, vel: Vector3, life: float, rad: float, len0: float, len1: float, col: Color, alpha: float, grav: float, drag: float) -> void:
@@ -1816,13 +2543,65 @@ func _spawn_burst_cast_fx(s: Dictionary) -> void:
 	if not is_inside_tree():
 		return
 	var col_s: String = s.spec.get("color", "#c49bff")
+	var r_b: float = float(s.r)
+	if s.spec.get("cube", false):
+		# CUBE GUY's CUBE DROP / BURROW DASH: seismic square shockwaves + flying masonry shards + dust
+		var floor_p: Vector3 = (s.pos as Vector3) + Vector3(0, -float(s.spec.get("up", 0.0)) + 0.08, 0)
+		var base_c := Color(col_s)
+		_spawn_ring_fx(floor_p, Basis(Vector3.UP, float(s.yaw)), r_b * 0.35, r_b * 1.48, 0.24, 0.04, 0.30, Color("#ffd866"), 0.94, 0.0, "square_ring")
+		_spawn_ring_fx(floor_p + Vector3(0, 0.12, 0), Basis(Vector3.UP, float(s.yaw) + PI * 0.25), r_b * 0.28, r_b * 1.25, 0.18, 0.03, 0.26, base_c, 0.85, 0.0, "square_ring")
+		for i in 10:
+			var a := i * TAU / 10.0 + randf_range(-0.2, 0.2)
+			var out := Vector3(cos(a), 0.0, sin(a))
+			var vel := out * randf_range(3.5, 7.5) + Vector3(0, randf_range(3.8, 7.8), 0)
+			var cc := Color("#c98a52") if i % 2 == 0 else Color("#7d858e")
+			_spawn_chunk_fx(floor_p + out * (r_b * 0.32), vel, 0.45 + randf() * 0.20,
+				Vector3.ONE * randf_range(0.13, 0.24), cc, 0.98, -18.5, 1.0)
+		for i in 10:
+			var d := Vector3(randf_range(-1.0, 1.0), randf_range(0.1, 1.0), randf_range(-1.0, 1.0)).normalized()
+			_spawn_spark_fx(floor_p + d * 0.2, d * randf_range(6.0, 12.5), 0.24, 0.04, 0.30, 0.04,
+				Color("#ffd866") if i % 2 == 0 else Color("#fff4c4"), 0.95, -9.0, 4.2)
+		for i in 6:
+			var a := i * TAU / 6.0
+			var out := Vector3(cos(a), 0, sin(a))
+			_spawn_puff_fx(floor_p + out * (r_b * 0.35), out * randf_range(2.2, 4.2) + Vector3(0, 1.4, 0),
+				0.42, 0.24, 0.72, Color("#d4b68c"), 0.54, false, -1.2, 3.6)
+		return
+	var m_b := Combat.move(s.fighter, s.kind, s.dir)
+	var b_elem: String = m_b.get("elem", "")
+	if b_elem == "gust":
+		_spawn_ring_fx(s.pos, Basis.IDENTITY, r_b * 0.30, r_b * 1.42, 0.20, 0.03, 0.26, Color("#5ee8b5"), 0.92, 9.0)
+		for i in 8:
+			var a := i * TAU / 8.0
+			var out := Vector3(cos(a), randf_range(0.15, 0.55), sin(a)).normalized()
+			_spawn_spark_fx(s.pos + out * 0.2, out * randf_range(6.0, 11.0), 0.22, 0.034, 0.30, 0.04,
+				Color("#b8ffdc") if i % 2 == 0 else Color("#ffffff"), 0.92, 1.0, 4.8)
+		return
+	if b_elem == "stone":
+		_spawn_ring_fx(s.pos, Basis.IDENTITY, r_b * 0.32, r_b * 1.45, 0.22, 0.04, 0.28, Color("#ffbe55"), 0.92, 4.0, "hex_ring")
+		for i in 8:
+			var a := i * TAU / 8.0
+			var out := Vector3(cos(a), 0, sin(a))
+			_spawn_chunk_fx((s.pos as Vector3) + out * 0.4, out * randf_range(3.0, 6.5) + Vector3(0, randf_range(3.5, 6.8), 0),
+				0.44, Vector3.ONE * randf_range(0.12, 0.22), Color("#9a8468") if i % 2 == 0 else Color("#6e5f4b"), 0.98, -18.0, 1.1)
+			_spawn_puff_fx((s.pos as Vector3) + out * 0.45, out * randf_range(2.2, 4.0) + Vector3(0, 1.5, 0),
+				0.40, 0.24, 0.68, Color("#cbb390"), 0.52, false, -1.2, 3.6)
+		return
+	if s.fighter == "captain":
+		_spawn_ring_fx(s.pos, Basis.IDENTITY, r_b * 0.32, r_b * 1.48, 0.24, 0.04, 0.28, Color("#5ce8ff"), 0.94, 7.0, "hex_ring")
+		_spawn_ring_fx(s.pos, Basis.IDENTITY, r_b * 0.25, r_b * 1.32, 0.20, 0.03, 0.24, Color("#ff9438"), 0.88, -6.0)
+		for i in 12:
+			var d := Vector3(randf_range(-1.0, 1.0), randf_range(0.0, 1.0), randf_range(-1.0, 1.0)).normalized()
+			_spawn_spark_fx((s.pos as Vector3) + d * 0.2, d * randf_range(6.5, 13.5), 0.24, 0.038, 0.32, 0.04,
+				Color("#5ce8ff") if i % 2 == 0 else Color("#ffae4a"), 0.95, -7.0, 4.2)
+		return
 	var fiery := col_s == "#ffb35a"
 	var c1 := Color("#ff7e24") if fiery else Color(col_s)
 	var c2 := Color("#fff09a") if fiery else Color("#6beeff")
-	_spawn_ring_fx(s.pos, Basis.IDENTITY, s.r * 0.35, s.r * 1.45, 0.18, 0.03, 0.24, c2, 0.9, 7.0)
+	_spawn_ring_fx(s.pos, Basis.IDENTITY, r_b * 0.35, r_b * 1.45, 0.18, 0.03, 0.24, c2, 0.9, 7.0)
 	for i in 8:
 		var d := Vector3(randf_range(-1.0, 1.0), randf_range(-0.8, 1.0), randf_range(-1.0, 1.0)).normalized()
-		_spawn_spark_fx(s.pos + d * 0.15, d * randf_range(5.0, 10.5), 0.22, 0.036, 0.28, 0.04,
+		_spawn_spark_fx((s.pos as Vector3) + d * 0.15, d * randf_range(5.0, 10.5), 0.22, 0.036, 0.28, 0.04,
 			c1 if i % 2 == 0 else c2, 0.94, -5.0, 4.5)
 
 
@@ -1857,36 +2636,340 @@ func _spawn_bounce_fx(s: Dictionary) -> void:
 func _spawn_end_fx(s: Dictionary, hit_target: bool) -> void:
 	if not is_inside_tree():
 		return
-	if s.shape == "icicles" or s.shape == "burst":
+	if s.shape == "icicles" or s.shape == "burst" or s.shape == "pillar":
 		return
 	var col_s: String = s.spec.get("color", "#ffffff")
 	var c1 := Color(col_s)
 	var c2 := Color("#ffffff")
 	var count := 10 if hit_target else 6
 	var r_scale := 1.45 if hit_target else 1.05
-	match s.shape:
-		"stream":
-			c1 = Color("#4ec8ff"); c2 = Color("#e8fcff")
-		"orb":
-			c1 = Color("#7ceeff"); c2 = Color("#fff57a")
-		"homing":
-			c1 = Color("#e27bff"); c2 = Color("#7ceeff")
-		"wave":
-			c1 = Color("#ff701a"); c2 = Color("#ffeb85")
-		"ball":
-			if s.spec.get("aim", "") == "down":
-				c1 = Color("#7a6cff"); c2 = Color("#6beeff")
-			else:
-				c1 = Color("#ff6b14"); c2 = Color("#ffe57a")
-	_spawn_ring_fx(s.pos, _basis_from_normal(s.vel if s.vel.length_squared() > 0.01 else Vector3.UP),
-		0.18, s.r * 1.9 * r_scale, 0.18, 0.03, 0.24, c1, 0.9, 6.0)
-	_spawn_puff_fx(s.pos, Vector3.ZERO, 0.14, s.r * 0.45, s.r * 1.25 * r_scale, c2, 0.85, true, 0.0, 0.0)
+	var r_s: float = float(s.r)
+	var mesh_ring := "ring"
+	if s.shape == "trap":
+		c1 = Color("#28f5d8"); c2 = Color("#e8fff9"); mesh_ring = "hex_ring"
+	elif s.shape == "shot":
+		var m_s := Combat.move(s.fighter, s.kind, s.dir)
+		var elem: String = m_s.get("elem", "")
+		if s.spec.get("silk", false):
+			c1 = Color("#28f5d8"); c2 = Color("#f0fffb"); mesh_ring = "hex_ring"
+		elif s.spec.get("rock", false) or elem == "stone":
+			var slung: bool = s.get("slung", false)
+			c1 = Color("#6beeff") if slung else Color("#d9a868")
+			c2 = Color("#ffd866") if slung else Color("#9a8468")
+			var chunk_cnt := 7 if hit_target else 5
+			for i in chunk_cnt:
+				var d := Vector3(randf_range(-1.0, 1.0), randf_range(0.1, 1.0), randf_range(-1.0, 1.0)).normalized()
+				_spawn_chunk_fx(s.pos, d * randf_range(3.5, 7.8), 0.42 + randf() * 0.18,
+					Vector3.ONE * randf_range(0.09, 0.17), Color(col_s) if i % 2 == 0 else Color(col_s).darkened(0.3), 0.96, -17.5, 1.2)
+			for i in 4:
+				var d2 := Vector3(randf_range(-1.0, 1.0), randf_range(0.0, 0.8), randf_range(-1.0, 1.0)).normalized()
+				_spawn_puff_fx(s.pos, d2 * randf_range(1.5, 3.2), 0.36, 0.18, 0.54, Color("#ccb592"), 0.48, false, -1.0, 3.5)
+		elif elem == "rime":
+			c1 = Color("#7ceeff"); c2 = Color("#eefaff"); mesh_ring = "hex_ring"
+			for i in 5:
+				var d := Vector3(randf_range(-1.0, 1.0), randf_range(0.0, 1.0), randf_range(-1.0, 1.0)).normalized()
+				_spawn_puff_fx(s.pos, d * randf_range(2.5, 5.5), 0.30, 0.08, 0.015, Color("#aef5ff"), 0.92, true, -3.0, 2.5, 9.0, "diamond")
+		elif elem == "cinder":
+			c1 = Color("#ff6e14"); c2 = Color("#ffe57a")
+		elif s.has("charge"):
+			var chg := clampf(float(s.get("charge", 0.0)), 0.0, 1.0)
+			c1 = Color("#5ce8ff"); c2 = Color("#fff699") if chg > 0.6 else Color("#ffffff")
+			r_scale *= 1.0 + chg * 0.6
+			count += int(roundf(chg * 6.0))
+			mesh_ring = "hex_ring"
+		elif s.fighter == "captain":
+			c1 = Color("#ff9c28"); c2 = Color("#fff4cc")
+			count = 7 if hit_target else 4
+	else:
+		match s.shape:
+			"stream":
+				c1 = Color("#4ec8ff"); c2 = Color("#e8fcff")
+			"orb":
+				c1 = Color("#7ceeff"); c2 = Color("#fff57a")
+			"homing":
+				c1 = Color("#e27bff"); c2 = Color("#7ceeff")
+			"wave":
+				c1 = Color("#ff701a"); c2 = Color("#ffeb85")
+			"ball":
+				if s.spec.get("aim", "") == "down":
+					c1 = Color("#7a6cff"); c2 = Color("#6beeff")
+				else:
+					c1 = Color("#ff6b14"); c2 = Color("#ffe57a")
+	_spawn_ring_fx(s.pos, _basis_from_normal(s.vel if (s.vel as Vector3).length_squared() > 0.01 else Vector3.UP),
+		0.18, r_s * 1.9 * r_scale, 0.18, 0.03, 0.24, c1, 0.9, 6.0, mesh_ring)
+	_spawn_puff_fx(s.pos, Vector3.ZERO, 0.14, r_s * 0.45, r_s * 1.25 * r_scale, c2, 0.85, true, 0.0, 0.0)
 	for i in count:
 		var d := Vector3(randf_range(-1.0, 1.0), randf_range(-0.7, 1.0), randf_range(-1.0, 1.0)).normalized()
 		_spawn_spark_fx(s.pos, d * randf_range(5.0, 11.0), 0.22 + randf() * 0.12, 0.036, 0.26, 0.04,
 			c1 if i % 2 == 0 else c2, 0.94, -9.0, 4.2)
 	if hit_target:
 		_spawn_light_fx(s.pos, c1, 3.0, 6.5, 0.16)
+
+
+func _spawn_trail_shot(s: Dictionary) -> void:
+	if not is_inside_tree():
+		return
+	var pos: Vector3 = s.pos
+	var vel: Vector3 = s.vel
+	var back: Vector3 = -vel.normalized() if vel.length_squared() > 0.01 else Vector3.BACK
+	var jitter := Vector3(randf_range(-0.16, 0.16), randf_range(-0.16, 0.16), randf_range(-0.16, 0.16))
+	if s.spec.get("silk", false):
+		# Spider-Guy luminous white-teal silk wisps
+		_spawn_puff_fx(pos + jitter * 0.7, back * 1.6 + jitter * 2.0, 0.22, 0.09, 0.015, Color("#e8fff9"), 0.76, true, 0.0, 3.2, 6.0)
+		_spawn_spark_fx(pos + jitter, back * 3.0 + jitter * 3.0, 0.16, 0.022, 0.24, 0.04, Color("#28f5d8"), 0.88, 0.0, 4.5)
+		return
+	var m_s := Combat.move(s.fighter, s.kind, s.dir)
+	var elem: String = m_s.get("elem", "")
+	if s.spec.get("rock", false) or elem == "stone":
+		if s.get("slung", false):
+			# Gust-slung Quarry Stone: blazing cyan-gold comet trail!
+			_spawn_puff_fx(pos + jitter, back * 2.2, 0.24, 0.24, 0.04, Color("#6beeff"), 0.78, true, 0.0, 3.0)
+			_spawn_spark_fx(pos + jitter, back * 4.5 + jitter * 6.0, 0.20, 0.036, 0.34, 0.05,
+				Color("#ffd866") if randf() < 0.5 else Color("#7cf2ff"), 0.96, 0.0, 4.0)
+			if randf() < 0.45:
+				_spawn_ring_fx(pos, _basis_from_normal(vel), 0.20, 0.72, 0.10, 0.02, 0.16, Color("#7cf2ff"), 0.76, 8.0)
+		else:
+			# Normal Quarry Boulder: earthen dust trail + occasional rock chip
+			_spawn_puff_fx(pos + jitter, back * 1.4 + Vector3(0, 0.5, 0), 0.30, 0.18, 0.46, Color("#bda686"), 0.44, false, -1.2, 3.2)
+			if randf() < 0.35:
+				_spawn_chunk_fx(pos + jitter, back * 1.6 + jitter * 4.0, 0.26, Vector3.ONE * 0.075, Color("#8a7459"), 0.90, -14.0, 1.5)
+	elif elem == "rime":
+		# Rime Dart / Sleet Fan / Rime Root: crystalline icy diamond sparkles
+		_spawn_puff_fx(pos + jitter * 0.6, back * 1.5 + jitter * 1.8, 0.22, 0.075, 0.012, Color("#aef5ff"), 0.90, true, -1.5, 2.8, 9.0, "diamond")
+		if randf() < 0.55:
+			_spawn_spark_fx(pos + jitter * 0.5, back * 2.8 + jitter * 3.0, 0.15, 0.024, 0.22, 0.03, Color("#e8fbff"), 0.88, 0.0, 4.5)
+	elif elem == "cinder":
+		# Cinder Arc / Curve: blazing flame puffs + rising golden embers
+		_spawn_puff_fx(pos + jitter, back * 1.8 + Vector3(0, 1.1, 0), 0.22, 0.19, 0.03, Color("#ff6e14"), 0.78, true, 1.4, 3.2)
+		_spawn_spark_fx(pos + jitter, back * 3.2 + Vector3(randf_range(-1.6, 1.6), randf_range(0.6, 2.6), randf_range(-1.6, 1.6)),
+			0.22, 0.032, 0.24, 0.04, Color("#ffe066"), 0.94, -4.0, 3.5)
+	elif elem == "gust":
+		_spawn_puff_fx(pos + jitter, back * 2.0, 0.20, 0.16, 0.04, Color("#8ef7cc"), 0.72, true, 0.0, 3.5)
+	elif s.has("charge"):
+		# Arc Pistol: crackling cyan-white plasma sparks scaled by charge
+		var chg := clampf(float(s.get("charge", 0.0)), 0.0, 1.0)
+		var d := Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)).normalized()
+		_spawn_spark_fx(pos + d * 0.22, back * 2.5 + d * (2.6 + chg * 3.5), 0.16, 0.028 + chg * 0.012, 0.24 + chg * 0.14, 0.04,
+			Color("#5ce8ff") if randf() < 0.65 else Color("#ffffff"), 0.94, 0.0, 5.0)
+		if chg > 0.45 and randf() < 0.45:
+			_spawn_ring_fx(pos, _basis_from_normal(vel), 0.16, 0.48 + chg * 0.32, 0.08, 0.02, 0.14, Color("#7ceeff"), 0.74, 9.0, "hex_ring")
+	elif s.fighter == "captain":
+		# Burst Carbine: crisp hot amber tracer spark
+		_spawn_spark_fx(pos + jitter * 0.35, back * 3.5 + jitter * 2.5, 0.12, 0.022, 0.26, 0.04, Color("#ffbe55"), 0.90, -2.0, 5.5)
+
+
+func _spawn_carbine_muzzle_fx(pos: Vector3, vel: Vector3) -> void:
+	if not is_inside_tree():
+		return
+	var fwd := vel.normalized() if vel.length_squared() > 0.01 else Vector3.FORWARD
+	_spawn_ring_fx(pos, _basis_from_normal(fwd), 0.08, 0.42, 0.08, 0.02, 0.10, Color("#ffd070"), 0.92, 6.0)
+	for i in 3:
+		var spread := Vector3(randf_range(-0.5, 0.5), randf_range(-0.5, 0.5), randf_range(-0.5, 0.5))
+		_spawn_spark_fx(pos, (fwd + spread * 0.6).normalized() * randf_range(5.0, 9.0), 0.10, 0.024, 0.18, 0.03,
+			Color("#fff2c0") if i == 0 else Color("#ff9c28"), 0.94, 0.0, 6.0)
+
+
+func _spawn_gust_sling_fx(pos: Vector3, look: Vector3) -> void:
+	if not is_inside_tree():
+		return
+	var b := _basis_from_normal(look)
+	_spawn_ring_fx(pos, b, 0.25, 1.45, 0.18, 0.03, 0.24, Color("#6beeff"), 0.95, 10.0)
+	_spawn_ring_fx(pos, b, 0.18, 1.15, 0.14, 0.02, 0.20, Color("#ffd866"), 0.88, -12.0)
+	for i in 8:
+		var d := (look + Vector3(randf_range(-0.6, 0.6), randf_range(-0.6, 0.6), randf_range(-0.6, 0.6))).normalized()
+		_spawn_spark_fx(pos, d * randf_range(6.5, 13.0), 0.22, 0.034, 0.34, 0.04,
+			Color("#7cf2ff") if i % 2 == 0 else Color("#ffd866"), 0.95, 0.0, 4.5)
+	_spawn_light_fx(pos, Color("#7cf2ff"), 3.2, 6.5, 0.16)
+
+
+func _spawn_pillar_erupt_fx(pos: Vector3, r: float, h: float, col: Color) -> void:
+	if not is_inside_tree():
+		return
+	var at := pos + Vector3(0, 0.08, 0)
+	_spawn_ring_fx(at, Basis.IDENTITY, 0.35, r * 1.55, 0.20, 0.04, 0.30, Color("#ffbe55"), 0.92, 4.0, "hex_ring")
+	for i in 8:
+		var a := i * TAU / 8.0 + randf_range(-0.2, 0.2)
+		var out := Vector3(cos(a), 0, sin(a))
+		_spawn_chunk_fx(at + out * (r * 0.55), out * randf_range(2.6, 5.8) + Vector3(0, randf_range(4.2, 8.0), 0),
+			0.48 + randf() * 0.20, Vector3.ONE * randf_range(0.12, 0.22), col if i % 2 == 0 else col.darkened(0.32), 0.98, -18.5, 1.0)
+		_spawn_puff_fx(at + out * (r * 0.55), out * randf_range(2.0, 3.8) + Vector3(0, randf_range(1.6, 3.2), 0),
+			0.44, 0.24, 0.68, Color("#cbb390"), 0.54, false, -1.2, 3.4)
+	for i in 6:
+		var a := randf() * TAU
+		var p := pos + Vector3(cos(a) * r * 0.65, randf_range(0.3, h * 0.85), sin(a) * r * 0.65)
+		_spawn_spark_fx(p, Vector3(cos(a) * 2.5, randf_range(3.0, 6.0), sin(a) * 2.5),
+			0.26, 0.036, 0.26, 0.04, Color("#ffd47a"), 0.92, -8.0, 4.0)
+	_spawn_light_fx(pos + Vector3(0, 0.6, 0), Color("#ffae4a"), 3.0, 6.5, 0.18)
+
+
+func _spawn_frag_bounce_fx(pos: Vector3) -> void:
+	if not is_inside_tree():
+		return
+	_spawn_ring_fx(pos + Vector3(0, 0.04, 0), Basis.IDENTITY, 0.10, 0.52, 0.08, 0.02, 0.14, Color("#ff9c38"), 0.82, 5.0)
+	for i in 4:
+		var a := i * TAU / 4.0 + randf() * 0.5
+		_spawn_spark_fx(pos + Vector3(0, 0.06, 0), Vector3(cos(a) * 3.5, randf_range(2.2, 4.4), sin(a) * 3.5),
+			0.16, 0.025, 0.18, 0.03, Color("#ffd470"), 0.92, -12.0, 4.0)
+
+
+func _spawn_cling_stick_fx(pos: Vector3, on_foe: bool) -> void:
+	if not is_inside_tree():
+		return
+	_spawn_ring_fx(pos, Basis.IDENTITY, 0.14, 0.95 if on_foe else 0.72, 0.14, 0.02, 0.20, Color("#5ce8ff"), 0.94, 8.0, "hex_ring")
+	for i in 6:
+		var a := i * TAU / 6.0
+		var d := Vector3(cos(a), randf_range(-0.2, 0.6), sin(a)).normalized()
+		_spawn_spark_fx(pos, d * randf_range(4.0, 7.5), 0.18, 0.030, 0.22, 0.04,
+			Color("#6beeff") if i % 2 == 0 else Color("#ffffff"), 0.94, -5.0, 4.8)
+
+
+func _spawn_grenade_boom_fx(s: Dictionary) -> void:
+	if not is_inside_tree():
+		return
+	var pos: Vector3 = s.pos
+	var br: float = float(s.spec.blast)
+	var is_frag: bool = s.shape == "frag"
+	var c1 := Color("#ff7e1a") if is_frag else Color("#4be6ff")
+	var c2 := Color("#fff2a8") if is_frag else Color("#ffffff")
+	var ring_m := "ring" if is_frag else "hex_ring"
+	_spawn_ring_fx(pos, Basis.IDENTITY, br * 0.22, br * 1.48, 0.28, 0.04, 0.32, c1, 0.96, 5.5, ring_m)
+	_spawn_ring_fx(pos, Basis(Vector3.RIGHT, PI * 0.42), br * 0.18, br * 1.28, 0.22, 0.03, 0.28, c2, 0.88, -7.5, ring_m)
+	for i in 14:
+		var d := Vector3(randf_range(-1.0, 1.0), randf_range(-0.3, 1.1), randf_range(-1.0, 1.0)).normalized()
+		_spawn_spark_fx(pos + d * 0.25, d * randf_range(8.0, 17.5), 0.28 + randf() * 0.16, 0.042, 0.36, 0.05,
+			c1 if i % 2 == 0 else c2, 0.96, -10.0, 3.8)
+	for i in 6:
+		var d := Vector3(randf_range(-1.0, 1.0), randf_range(0.1, 0.9), randf_range(-1.0, 1.0)).normalized()
+		var pcol := Color("#4e4238") if is_frag else Color("#8eeeff")
+		_spawn_puff_fx(pos + d * 0.4, d * randf_range(2.2, 5.0), 0.46, 0.35, 1.15, pcol, 0.56 if is_frag else 0.42, not is_frag, 1.2, 3.4)
+	_spawn_light_fx(pos, c1, 5.2, 11.5, 0.28)
+
+
+func _spawn_reel_connect_fx(tgt_pos: Vector3, hand_pos: Vector3) -> void:
+	if not is_inside_tree():
+		return
+	var d := (hand_pos - tgt_pos).normalized() if hand_pos.distance_squared_to(tgt_pos) > 0.01 else Vector3.UP
+	_spawn_ring_fx(tgt_pos, _basis_from_normal(d), 0.20, 1.35, 0.16, 0.03, 0.24, Color("#28f5d8"), 0.95, 9.0, "hex_ring")
+	for i in 8:
+		var off := Vector3(randf_range(-1.0, 1.0), randf_range(-0.6, 0.8), randf_range(-1.0, 1.0)).normalized()
+		_spawn_spark_fx(tgt_pos, (d * 0.7 + off * 0.8).normalized() * randf_range(5.5, 10.5), 0.20, 0.030, 0.30, 0.04,
+			Color("#28f5d8") if i % 2 == 0 else Color("#ffffff"), 0.95, 0.0, 5.0)
+	_spawn_light_fx(tgt_pos, Color("#28f5d8"), 2.8, 5.8, 0.16)
+
+
+## Erupting earthen stone shackles / crystalline frost shackles / silk snare bindings on a rooted foe.
+func _spawn_root_shackles_fx(tgt: Body, style: String, duration: float) -> void:
+	if not is_inside_tree() or tgt == null:
+		return
+	_ensure_mesh_cache()
+	var root := Node3D.new()
+	root.position = tgt.pos
+	add_child(root)
+	var ring_col := "#ffbe55" if style == "stone" else ("#7ceeff" if style == "rime" else "#28f5d8")
+	var ring_n := _mi(_mesh_cache.hex_ring, _glow_mat(ring_col, 0.92, true, true), Vector3(0, 0.08, 0), Vector3(0.76, 0.14, 0.76))
+	ring_n.name = "RuneRing"
+	root.add_child(ring_n)
+	if style == "stone":
+		# Jagged earthen stone shackles gripping tightly from below
+		var smat := StandardMaterial3D.new()
+		smat.albedo_color = Color("#8e785a")
+		smat.roughness = 0.94
+		var smat2 := StandardMaterial3D.new()
+		smat2.albedo_color = Color("#5f503d")
+		smat2.roughness = 0.96
+		for k in 6:
+			var a := k * TAU / 6.0
+			var h_s := 0.56 + 0.16 * float(k % 2)
+			var p := Vector3(cos(a) * 0.50, h_s * 0.42, sin(a) * 0.50)
+			# Angled inward toward the target's ankles/shins like gripping stone clamps
+			var rot := Vector3(-sin(a) * 0.34, a, cos(a) * 0.34)
+			root.add_child(_mi(_mesh_cache.crystal, smat if k % 2 == 0 else smat2, p, Vector3(0.18, h_s, 0.18), rot))
+		root.add_child(_mi(_mesh_cache.hex_ring, _glow_mat("#ff9c38", 0.78, true, true), Vector3(0, 0.36, 0), Vector3(0.56, 0.10, 0.56)))
+	elif style == "rime":
+		# Crystalline frost shackles locking around the boots
+		var imat := _glow_mat("#c8f4ff", 0.84, false)
+		var cmat := _glow_mat("#6beeff", 0.90, true)
+		for k in 6:
+			var a := k * TAU / 6.0
+			var h_s := 0.58 + 0.14 * float(k % 2)
+			var p := Vector3(cos(a) * 0.48, h_s * 0.44, sin(a) * 0.48)
+			var rot := Vector3(-sin(a) * 0.28, a, cos(a) * 0.28)
+			root.add_child(_mi(_mesh_cache.crystal, imat, p, Vector3(0.15, h_s, 0.15), rot))
+			root.add_child(_mi(_mesh_cache.crystal, cmat, p, Vector3(0.08, h_s * 0.78, 0.08), rot))
+	else:
+		# Glowing electric-teal silk snare bindings
+		root.add_child(_mi(_mesh_cache.ring_thin, _glow_mat("#e8fff9", 0.92), Vector3(0, 0.24, 0), Vector3(0.56, 0.12, 0.56), Vector3(0.18, 0, 0.12)))
+		root.add_child(_mi(_mesh_cache.ring_thin, _glow_mat("#28f5d8", 0.90), Vector3(0, 0.44, 0), Vector3(0.52, 0.12, 0.52), Vector3(-0.22, 0.4, -0.14)))
+		var strand_m := BoxMesh.new()
+		strand_m.size = Vector3(1.15, 0.025, 0.025)
+		for k in 4:
+			var a := k * PI * 0.25
+			root.add_child(_mi(strand_m, _glow_mat("#e8fff9", 0.85, false), Vector3(0, 0.16, 0), Vector3.ONE, Vector3(0, a, 0.35)))
+	_spawn_ring_fx(tgt.pos + Vector3(0, 0.08, 0), Basis.IDENTITY, 0.25, 1.25, 0.16, 0.03, 0.24, Color(ring_col), 0.92, 6.0, "hex_ring")
+	_reg_fx({"kind": "shackle", "node": root, "tgt": tgt, "style": style, "age": 0.0, "life": duration + 0.15})
+
+
+func _spawn_shackle_break_fx(pos: Vector3, style: String) -> void:
+	if not is_inside_tree():
+		return
+	var col := Color("#d9a868") if style == "stone" else (Color("#8ef2ff") if style == "rime" else Color("#28f5d8"))
+	_spawn_ring_fx(pos + Vector3(0, 0.14, 0), Basis.IDENTITY, 0.30, 1.15, 0.14, 0.02, 0.20, col, 0.86, 7.0, "hex_ring")
+	for i in 6:
+		var a := i * TAU / 6.0
+		var out := Vector3(cos(a), 0.5, sin(a)).normalized()
+		if style == "stone":
+			_spawn_chunk_fx(pos + Vector3(cos(a) * 0.35, 0.25, sin(a) * 0.35), out * randf_range(3.0, 6.0),
+				0.34, Vector3.ONE * 0.11, Color("#8e785a"), 0.95, -16.0, 1.2)
+		else:
+			_spawn_spark_fx(pos + Vector3(0, 0.25, 0), out * randf_range(4.0, 7.5), 0.20, 0.032, 0.24, 0.04, col, 0.92, -6.0, 4.5)
+
+
+func _spawn_block_place_fx(pos: Vector3, col: Color) -> void:
+	if not is_inside_tree():
+		return
+	var at := pos + Vector3(0, 0.06, 0)
+	_spawn_ring_fx(at, Basis.IDENTITY, 0.45, 1.38, 0.16, 0.03, 0.22, Color("#ffd866"), 0.86, 0.0, "square_ring")
+	for i in 4:
+		var a := i * PI * 0.5 + PI * 0.25
+		var out := Vector3(cos(a), 0, sin(a))
+		_spawn_puff_fx(at + out * 0.55, out * 2.2 + Vector3(0, 0.8, 0), 0.30, 0.16, 0.44, col.lightened(0.2), 0.46, false, -1.0, 4.0)
+
+
+func _spawn_block_chip_fx(pos: Vector3, col: Color) -> void:
+	if not is_inside_tree():
+		return
+	for i in 5:
+		var d := Vector3(randf_range(-1.0, 1.0), randf_range(0.1, 1.0), randf_range(-1.0, 1.0)).normalized()
+		_spawn_chunk_fx(pos + d * 0.25, d * randf_range(3.2, 6.4), 0.34, Vector3.ONE * randf_range(0.09, 0.15),
+			col if i % 2 == 0 else col.darkened(0.28), 0.96, -17.0, 1.1)
+	for i in 4:
+		var d := Vector3(randf_range(-1.0, 1.0), randf_range(0.0, 1.0), randf_range(-1.0, 1.0)).normalized()
+		_spawn_spark_fx(pos, d * randf_range(4.5, 8.5), 0.18, 0.032, 0.22, 0.04, Color("#ffd866"), 0.94, -9.0, 4.5)
+
+
+func _spawn_block_shatter_fx(center: Vector3, col: Color, broken: bool) -> void:
+	if not is_inside_tree():
+		return
+	_spawn_ring_fx(center, Basis.IDENTITY, 0.45, 2.25 if broken else 1.75, 0.24, 0.04, 0.30, Color("#ffd866"), 0.94, 0.0, "square_ring")
+	_spawn_puff_fx(center, Vector3.ZERO, 0.16, 0.35, 1.25, Color("#fff2b5"), 0.82, true, 0.0, 0.0)
+	var shades: Array[Color] = [col, col.darkened(0.30), Color("#7d858e"), Color("#e8b343")]
+	var chunk_cnt := 12 if broken else 8
+	for i in chunk_cnt:
+		var off := Vector3(randf_range(-0.6, 0.6), randf_range(-0.55, 0.6), randf_range(-0.6, 0.6))
+		var out := (off + Vector3(0, 0.35, 0)).normalized()
+		var vel := out * randf_range(3.6, 8.2) + Vector3(0, randf_range(2.2, 5.6), 0)
+		var sz := Vector3(randf_range(0.14, 0.26), randf_range(0.12, 0.24), randf_range(0.14, 0.26))
+		_spawn_chunk_fx(center + off, vel, 0.46 + randf() * 0.24, sz, shades[i % shades.size()], 0.98, -18.5, 1.0)
+	var sp_cnt := 10 if broken else 6
+	for i in sp_cnt:
+		var d := Vector3(randf_range(-1.0, 1.0), randf_range(-0.3, 1.1), randf_range(-1.0, 1.0)).normalized()
+		_spawn_spark_fx(center + d * 0.3, d * randf_range(5.5, 12.0), 0.24 + randf() * 0.14, 0.038, 0.30, 0.04,
+			Color("#ffd866") if i % 2 == 0 else Color("#fff4c4"), 0.96, -10.0, 4.0)
+	for i in 5:
+		var a := i * TAU / 5.0 + randf() * 0.4
+		var out := Vector3(cos(a), 0.25, sin(a)).normalized()
+		_spawn_puff_fx(center + out * 0.35, out * randf_range(1.8, 3.6), 0.42, 0.26, 0.72, Color("#d9c29e"), 0.54, false, -1.4, 3.6)
+	_spawn_light_fx(center, Color("#ffb838"), 3.4, 7.0, 0.22)
 
 
 func _spawn_grab_fx(pos: Vector3, locked: bool) -> void:

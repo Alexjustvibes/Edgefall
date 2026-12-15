@@ -12,7 +12,7 @@ Knock your rival off the floating sky-citadel 3 times to claim victory — using
 - **MASTER CAPTAIN GUY** — An armored super-soldier: burst carbine, charged arc pistol, grenades, an arc blade. A barrier soaks hits.
 - **CUBE GUY** — A blocky builder-brawler: places solid cubes for cover and footing, burrows, and drops like a ton of bricks.
 
-Pick your fighter on the title screen; in VS Bot the bot can play any of them too.
+Pick your fighter on the title screen (`← / →` or `A / D`), pick the rival bot fighter (`Q / E` or `LB / RB`, including `RANDOM`), and cycle live arena sky themes (`T` or `Y`: **Golden Citadel**, **Astral Night**, **Ember Dusk**).
 
 ## Controls
 - **Move / Sprint / Jump**: `WASD` · `Shift` · `Space` (double-jump; hold as Wizard to Float)

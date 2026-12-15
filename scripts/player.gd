@@ -11,6 +11,8 @@ signal landed(strength: float)
 signal spell_cast(spell_name: String)
 signal thrown_grab
 signal swing_active(kind: String, dir_name: String)
+signal hunch_triggered
+signal barrier_changed(broken: bool)
 
 var fighting := true            # false during the countdown/results: no attacks or jumps
 var device := "any"             # "any" = keyboard, mouse or any controller (single player)
@@ -52,6 +54,8 @@ var _fov_cur := 80.0
 var _bob_phase := 0.0
 var _land_dip := 0.0
 var _rig_anchor_pos := Vector3.ZERO
+var _prev_hunch_t := 0.0
+var _prev_barrier := 0.0
 
 
 func _ready() -> void:
@@ -343,7 +347,7 @@ func update_swing(dt: float) -> void:
 			if m.has("proj") and projectiles:                     # spells leave your hand here
 				projectiles.cast(b, yaw, pitch, opponent, fighter, swing.kind, swing.dir)
 				spell_cast.emit(Combat.move_name(swing.kind, swing.dir, fighter))
-			elif m.has("blast"):
+			elif m.has("blast") or fighter in ["bender", "spiderguy", "captain", "cube"]:
 				spell_cast.emit(Combat.move_name(swing.kind, swing.dir, fighter))
 			if m.has("blast"):                                    # BLAST-OFF: launch where the camera points
 				if not b.used_up:                                 # once per trip into the air
@@ -444,8 +448,10 @@ func _process(dt: float) -> void:
 	# Dynamic FOV punch: widens on sprint, Blast-Off, and high-speed launches
 	var hspeed := Vector2(b.vel.x, b.vel.z).length()
 	var fov_bonus := 0.0
-	if b.blast_t > 0.0:
+	if b.blast_t > 0.0 or b.zip_t > 0.0:
 		fov_bonus = 9.0
+	elif b.swing_t > 0.0 or b.thrust_t > 0.0 or b.burrow_t > 0.0 or b.slam:
+		fov_bonus = 7.0
 	elif b.hitstun > 0.0 and b.vel.length() > 14.0:
 		fov_bonus = minf(10.0, (b.vel.length() - 12.0) * 0.45)
 	elif b.grounded and hspeed > Tune.WALK_SPEED + 1.0:
@@ -533,7 +539,16 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 	if fighter == "spiderguy":
 		b.light = true
 		b.hunch = true
+		var pre_hunch := b.hunch_t
 		Kit.hunch_step(b, rival, projectiles, dt)   # SPIDER-GUY's HUNCH: a tell, and a sidestep every 8 s
+		if b.hunch_t > 0.0 and pre_hunch <= 0.0:
+			hunch_triggered.emit()
+	if b.armored:
+		if _prev_barrier > 0.0 and b.barrier < _prev_barrier - 0.1:
+			barrier_changed.emit(b.barrier <= 0.01)
+		_prev_barrier = b.barrier
+	else:
+		_prev_barrier = 0.0
 	if b.hitstun > 0.0:
 		wish = Vector3()   # stunned: no control while you're sent flying
 	if b.root_t > 0.0:                      # ROOTED: no walking; jumping (or leaving the ground) breaks it

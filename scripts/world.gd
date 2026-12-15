@@ -3,6 +3,15 @@ class_name World
 ## (100% collision parity with Stage.LAYOUT), underside masonry vaults & crystal spires,
 ## distant sky-islands with ancient ruins & waterfalls, abyssal cloud sea, and drifting sky-motes.
 
+const THEMES := ["golden", "astral", "ember"]
+const THEME_NAMES := {
+	"golden": "GOLDEN CITADEL",
+	"astral": "ASTRAL NIGHT",
+	"ember": "EMBER DUSK",
+}
+const _THEME_META := "_world_theme"
+const _THEME_PENDING_META := "_world_theme_pending"
+
 
 static func build(parent: Node3D) -> void:
 	var root := Node3D.new()
@@ -13,11 +22,402 @@ static func build(parent: Node3D) -> void:
 	anim.name = "CitadelAnimator"
 	root.add_child(anim)
 
-	_build_atmosphere(root)
-	_build_stage(root, anim)
-	_build_sky_islands(root, anim)
-	_build_clouds(root)
-	_build_sky_motes(root, anim)
+	var main_deck_mats: Array[ShaderMaterial] = []
+	var platform_deck_mats: Array[ShaderMaterial] = []
+	var refs: Dictionary = {
+		"main_deck_mats": main_deck_mats,
+		"platform_deck_mats": platform_deck_mats,
+	}
+
+	_build_atmosphere(root, refs)
+	_build_stage(root, anim, refs)
+	_build_sky_islands(root, anim, refs)
+	_build_clouds(root, refs)
+	_build_sky_motes(root, anim, refs)
+
+	parent.set_meta(_THEME_META, refs)
+
+	var initial_theme: String = "golden"
+	if parent.has_meta(_THEME_PENDING_META):
+		var pending: String = str(parent.get_meta(_THEME_PENDING_META))
+		if THEME_NAMES.has(pending):
+			initial_theme = pending
+		parent.remove_meta(_THEME_PENDING_META)
+
+	apply_theme(parent, initial_theme)
+
+
+static func apply_theme(parent: Node3D, theme: String) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+
+	var resolved: String = theme if THEME_NAMES.has(theme) else "golden"
+	if not parent.has_meta(_THEME_META):
+		parent.set_meta(_THEME_PENDING_META, resolved)
+		return
+
+	var raw_refs: Variant = parent.get_meta(_THEME_META)
+	if not (raw_refs is Dictionary):
+		return
+	var refs: Dictionary = raw_refs as Dictionary
+	var cfg: Dictionary = _theme_config(resolved)
+	refs["active_theme"] = resolved
+
+	# 1. Procedural sky
+	var sky_mat: ProceduralSkyMaterial = refs.get("sky_mat") as ProceduralSkyMaterial
+	if sky_mat != null and is_instance_valid(sky_mat):
+		sky_mat.sky_top_color = Color(str(cfg["sky_top"]))
+		sky_mat.sky_horizon_color = Color(str(cfg["sky_horizon"]))
+		sky_mat.sky_curve = float(cfg["sky_curve"])
+		sky_mat.sky_energy_multiplier = float(cfg["sky_energy"])
+		sky_mat.ground_bottom_color = Color(str(cfg["ground_bottom"]))
+		sky_mat.ground_horizon_color = Color(str(cfg["ground_horizon"]))
+		sky_mat.ground_curve = float(cfg["ground_curve"])
+		sky_mat.ground_energy_multiplier = float(cfg["ground_energy"])
+		sky_mat.sun_angle_max = float(cfg["sun_angle_max"])
+		sky_mat.sun_curve = float(cfg["sun_curve"])
+
+	# 2. World environment (ambient, tonemap, glow, aerial depth fog)
+	var env: Environment = refs.get("env") as Environment
+	if env != null and is_instance_valid(env):
+		env.ambient_light_color = Color(str(cfg["ambient_color"]))
+		env.ambient_light_energy = float(cfg["ambient_energy"])
+		env.ambient_light_sky_contribution = float(cfg["ambient_sky_contrib"])
+		env.tonemap_exposure = float(cfg["tonemap_exposure"])
+		env.glow_intensity = float(cfg["glow_intensity"])
+		env.glow_strength = float(cfg["glow_strength"])
+		env.glow_bloom = float(cfg["glow_bloom"])
+		env.glow_hdr_threshold = float(cfg["glow_hdr_threshold"])
+		env.fog_light_color = Color(str(cfg["fog_color"]))
+		env.fog_light_energy = float(cfg["fog_energy"])
+		env.fog_sun_scatter = float(cfg["fog_sun_scatter"])
+		env.fog_aerial_perspective = float(cfg["fog_aerial_perspective"])
+
+	# 3. Three-point celestial directional lighting
+	var sun: DirectionalLight3D = refs.get("sun") as DirectionalLight3D
+	if sun != null and is_instance_valid(sun):
+		sun.light_color = Color(str(cfg["sun_color"]))
+		sun.light_energy = float(cfg["sun_energy"])
+		_aim_light(sun, cfg["sun_pos"] as Vector3, Vector3.ZERO)
+
+	var rim: DirectionalLight3D = refs.get("rim") as DirectionalLight3D
+	if rim != null and is_instance_valid(rim):
+		rim.light_color = Color(str(cfg["rim_color"]))
+		rim.light_energy = float(cfg["rim_energy"])
+		_aim_light(rim, cfg["rim_pos"] as Vector3, Vector3.ZERO)
+
+	var under: DirectionalLight3D = refs.get("under") as DirectionalLight3D
+	if under != null and is_instance_valid(under):
+		under.light_color = Color(str(cfg["under_color"]))
+		under.light_energy = float(cfg["under_energy"])
+		_aim_light(under, cfg["under_pos"] as Vector3, Vector3(0.0, -2.0, 0.0))
+
+	# 4. Main citadel deck & floating platform rune shaders
+	var main_mats: Array = refs.get("main_deck_mats", []) as Array
+	for item: Variant in main_mats:
+		var dm: ShaderMaterial = item as ShaderMaterial
+		if dm != null and is_instance_valid(dm):
+			dm.set_shader_parameter("stone_base", cfg["deck_stone"] as Vector3)
+			dm.set_shader_parameter("coping_col", cfg["deck_coping"] as Vector3)
+			dm.set_shader_parameter("med_col", cfg["deck_med"] as Vector3)
+			dm.set_shader_parameter("side_col", cfg["deck_side"] as Vector3)
+			dm.set_shader_parameter("gold_col", cfg["deck_trim"] as Vector3)
+			dm.set_shader_parameter("cyan_col", cfg["deck_rune"] as Vector3)
+			dm.set_shader_parameter("emit_scale", float(cfg["deck_emit_scale"]))
+
+	var plat_mats: Array = refs.get("platform_deck_mats", []) as Array
+	for item: Variant in plat_mats:
+		var pm: ShaderMaterial = item as ShaderMaterial
+		if pm != null and is_instance_valid(pm):
+			pm.set_shader_parameter("base_col", cfg["plat_base"] as Vector3)
+			pm.set_shader_parameter("side_col", cfg["plat_side"] as Vector3)
+			pm.set_shader_parameter("gold_col", cfg["plat_trim"] as Vector3)
+			pm.set_shader_parameter("cyan_col", cfg["plat_rune"] as Vector3)
+			pm.set_shader_parameter("emit_scale", float(cfg["plat_emit_scale"]))
+
+	# 5. Glowing architectural trims, underside crystal spires, and island ruins
+	_apply_glow_mat(
+		refs.get("cyan_glow") as StandardMaterial3D,
+		str(cfg["rune_albedo"]),
+		str(cfg["rune_emit"]),
+		float(cfg["rune_energy"])
+	)
+	_apply_glow_mat(
+		refs.get("gold_glow") as StandardMaterial3D,
+		str(cfg["trim_albedo"]),
+		str(cfg["trim_emit"]),
+		float(cfg["trim_energy"])
+	)
+	_apply_glow_mat(
+		refs.get("island_glow") as StandardMaterial3D,
+		str(cfg["island_albedo"]),
+		str(cfg["island_emit"]),
+		float(cfg["island_energy"])
+	)
+
+	# 6. Cascading sky-island waterfalls
+	var wf_mat: ShaderMaterial = refs.get("waterfall_mat") as ShaderMaterial
+	if wf_mat != null and is_instance_valid(wf_mat):
+		wf_mat.set_shader_parameter("water_deep", cfg["water_deep"] as Vector3)
+		wf_mat.set_shader_parameter("water_foam", cfg["water_foam"] as Vector3)
+
+	# 7. Abyssal cloud sea & 3D cloud clusters
+	var sea_mat: ShaderMaterial = refs.get("cloud_sea_mat") as ShaderMaterial
+	if sea_mat != null and is_instance_valid(sea_mat):
+		sea_mat.set_shader_parameter("trough_col", cfg["cloud_sea_trough"] as Vector3)
+		sea_mat.set_shader_parameter("crest_col", cfg["cloud_sea_crest"] as Vector3)
+
+	var cloud_low: ShaderMaterial = refs.get("cloud_low_mat") as ShaderMaterial
+	if cloud_low != null and is_instance_valid(cloud_low):
+		cloud_low.set_shader_parameter("top_col", Color(str(cfg["cloud_low_top"])))
+		cloud_low.set_shader_parameter("bot_col", Color(str(cfg["cloud_low_bot"])))
+		cloud_low.set_shader_parameter("alpha_val", float(cfg["cloud_low_alpha"]))
+
+	var cloud_high: ShaderMaterial = refs.get("cloud_high_mat") as ShaderMaterial
+	if cloud_high != null and is_instance_valid(cloud_high):
+		cloud_high.set_shader_parameter("top_col", Color(str(cfg["cloud_high_top"])))
+		cloud_high.set_shader_parameter("bot_col", Color(str(cfg["cloud_high_bot"])))
+		cloud_high.set_shader_parameter("alpha_val", float(cfg["cloud_high_alpha"]))
+
+	# 8. Drifting sky-motes
+	var mote_mat: ShaderMaterial = refs.get("mote_mat") as ShaderMaterial
+	if mote_mat != null and is_instance_valid(mote_mat):
+		mote_mat.set_shader_parameter("glow_mult", float(cfg["mote_glow_mult"]))
+
+	var mote_mm: MultiMesh = refs.get("mote_mm") as MultiMesh
+	var raw_flags: Variant = refs.get("mote_flags")
+	if mote_mm != null and is_instance_valid(mote_mm) and raw_flags is PackedByteArray:
+		var flags: PackedByteArray = raw_flags as PackedByteArray
+		var col_a := Color(str(cfg["mote_col_a"]))
+		var col_b := Color(str(cfg["mote_col_b"]))
+		var count: int = mini(mote_mm.instance_count, flags.size())
+		for i: int in range(count):
+			mote_mm.set_instance_color(i, col_a if flags[i] == 0 else col_b)
+
+
+static func _apply_glow_mat(m: StandardMaterial3D, albedo_hex: String, emit_hex: String, energy: float) -> void:
+	if m == null or not is_instance_valid(m):
+		return
+	m.albedo_color = Color(albedo_hex)
+	m.emission = Color(emit_hex)
+	m.emission_energy_multiplier = energy
+
+
+static func _aim_light(light: DirectionalLight3D, from_pos: Vector3, target: Vector3) -> void:
+	var dir: Vector3 = target - from_pos
+	if dir.length_squared() < 0.0001:
+		return
+	var dir_n: Vector3 = dir.normalized()
+	var up: Vector3 = Vector3.UP if absf(dir_n.dot(Vector3.UP)) < 0.99 else Vector3.RIGHT
+	light.transform = Transform3D(Basis.looking_at(dir_n, up), from_pos)
+
+
+static func _theme_config(theme: String) -> Dictionary:
+	match theme:
+		"astral":
+			return {
+				"sky_top": "#060b24",
+				"sky_horizon": "#2c5d8f",
+				"sky_curve": 0.26,
+				"sky_energy": 1.08,
+				"ground_bottom": "#06091a",
+				"ground_horizon": "#26396b",
+				"ground_curve": 0.16,
+				"ground_energy": 0.90,
+				"sun_angle_max": 12.0,
+				"sun_curve": 0.055,
+				"ambient_color": "#78a8e8",
+				"ambient_energy": 0.72,
+				"ambient_sky_contrib": 0.62,
+				"tonemap_exposure": 1.08,
+				"glow_intensity": 0.42,
+				"glow_strength": 0.95,
+				"glow_bloom": 0.08,
+				"glow_hdr_threshold": 1.05,
+				"fog_color": "#39699a",
+				"fog_energy": 0.95,
+				"fog_sun_scatter": 0.28,
+				"fog_aerial_perspective": 0.58,
+				"sun_color": "#cde4ff",
+				"sun_energy": 1.34,
+				"sun_pos": Vector3(-34.0, 34.0, -38.0),
+				"rim_color": "#c96bff",
+				"rim_energy": 0.74,
+				"rim_pos": Vector3(36.0, 16.0, 32.0),
+				"under_color": "#2ef4ff",
+				"under_energy": 0.44,
+				"under_pos": Vector3(0.0, -28.0, 4.0),
+				"deck_stone": Vector3(0.036, 0.048, 0.092),
+				"deck_coping": Vector3(0.020, 0.026, 0.056),
+				"deck_med": Vector3(0.018, 0.022, 0.050),
+				"deck_side": Vector3(0.024, 0.034, 0.068),
+				"deck_trim": Vector3(0.48, 0.24, 0.92),
+				"deck_rune": Vector3(0.12, 0.92, 1.0),
+				"deck_emit_scale": 1.22,
+				"plat_base": Vector3(0.072, 0.095, 0.165),
+				"plat_side": Vector3(0.042, 0.056, 0.105),
+				"plat_trim": Vector3(0.58, 0.30, 0.98),
+				"plat_rune": Vector3(0.16, 0.96, 1.0),
+				"plat_emit_scale": 1.20,
+				"rune_albedo": "#7ef8ff",
+				"rune_emit": "#36f2ff",
+				"rune_energy": 2.60,
+				"trim_albedo": "#d8a6ff",
+				"trim_emit": "#b35cff",
+				"trim_energy": 2.35,
+				"island_albedo": "#8afaff",
+				"island_emit": "#46efff",
+				"island_energy": 2.45,
+				"water_deep": Vector3(0.16, 0.42, 0.98),
+				"water_foam": Vector3(0.68, 0.96, 1.0),
+				"cloud_sea_trough": Vector3(0.035, 0.055, 0.16),
+				"cloud_sea_crest": Vector3(0.24, 0.48, 0.72),
+				"cloud_low_top": "#6d9bc8",
+				"cloud_low_bot": "#1d2952",
+				"cloud_low_alpha": 0.62,
+				"cloud_high_top": "#92c4ee",
+				"cloud_high_bot": "#384780",
+				"cloud_high_alpha": 0.44,
+				"mote_col_a": "#66f7ff",
+				"mote_col_b": "#cf7cff",
+				"mote_glow_mult": 2.25,
+			}
+		"ember":
+			return {
+				"sky_top": "#1f0e26",
+				"sky_horizon": "#e85a2a",
+				"sky_curve": 0.20,
+				"sky_energy": 1.12,
+				"ground_bottom": "#1a0d1c",
+				"ground_horizon": "#a83e26",
+				"ground_curve": 0.15,
+				"ground_energy": 0.95,
+				"sun_angle_max": 24.0,
+				"sun_curve": 0.10,
+				"ambient_color": "#c8a6d8",
+				"ambient_energy": 0.68,
+				"ambient_sky_contrib": 0.64,
+				"tonemap_exposure": 1.03,
+				"glow_intensity": 0.38,
+				"glow_strength": 0.92,
+				"glow_bloom": 0.075,
+				"glow_hdr_threshold": 1.08,
+				"fog_color": "#c97052",
+				"fog_energy": 0.98,
+				"fog_sun_scatter": 0.55,
+				"fog_aerial_perspective": 0.50,
+				"sun_color": "#ffc478",
+				"sun_energy": 1.56,
+				"sun_pos": Vector3(44.0, 15.0, -34.0),
+				"rim_color": "#6e8eff",
+				"rim_energy": 0.68,
+				"rim_pos": Vector3(-34.0, 22.0, 36.0),
+				"under_color": "#ff6424",
+				"under_energy": 0.36,
+				"under_pos": Vector3(0.0, -28.0, 4.0),
+				"deck_stone": Vector3(0.062, 0.048, 0.066),
+				"deck_coping": Vector3(0.036, 0.026, 0.040),
+				"deck_med": Vector3(0.032, 0.022, 0.035),
+				"deck_side": Vector3(0.044, 0.032, 0.048),
+				"deck_trim": Vector3(0.92, 0.56, 0.10),
+				"deck_rune": Vector3(1.0, 0.28, 0.05),
+				"deck_emit_scale": 1.18,
+				"plat_base": Vector3(0.115, 0.092, 0.118),
+				"plat_side": Vector3(0.070, 0.054, 0.074),
+				"plat_trim": Vector3(0.98, 0.66, 0.14),
+				"plat_rune": Vector3(1.0, 0.32, 0.06),
+				"plat_emit_scale": 1.15,
+				"rune_albedo": "#ff9352",
+				"rune_emit": "#ff4c18",
+				"rune_energy": 2.45,
+				"trim_albedo": "#ffe178",
+				"trim_emit": "#ffaa26",
+				"trim_energy": 2.15,
+				"island_albedo": "#ff9a52",
+				"island_emit": "#ff561c",
+				"island_energy": 2.30,
+				"water_deep": Vector3(0.82, 0.24, 0.08),
+				"water_foam": Vector3(1.0, 0.78, 0.42),
+				"cloud_sea_trough": Vector3(0.14, 0.06, 0.16),
+				"cloud_sea_crest": Vector3(0.88, 0.38, 0.20),
+				"cloud_low_top": "#e8845a",
+				"cloud_low_bot": "#4a2946",
+				"cloud_low_alpha": 0.60,
+				"cloud_high_top": "#ffb678",
+				"cloud_high_bot": "#7d4a66",
+				"cloud_high_alpha": 0.48,
+				"mote_col_a": "#ff6e26",
+				"mote_col_b": "#ffd460",
+				"mote_glow_mult": 2.15,
+			}
+		_:
+			return {
+				"sky_top": "#0c2454",
+				"sky_horizon": "#e8b472",
+				"sky_curve": 0.22,
+				"sky_energy": 1.15,
+				"ground_bottom": "#162944",
+				"ground_horizon": "#c89a6e",
+				"ground_curve": 0.14,
+				"ground_energy": 0.95,
+				"sun_angle_max": 18.0,
+				"sun_curve": 0.085,
+				"ambient_color": "#bdd8f7",
+				"ambient_energy": 0.65,
+				"ambient_sky_contrib": 0.72,
+				"tonemap_exposure": 1.04,
+				"glow_intensity": 0.32,
+				"glow_strength": 0.85,
+				"glow_bloom": 0.06,
+				"glow_hdr_threshold": 1.15,
+				"fog_color": "#bfd2ea",
+				"fog_energy": 1.05,
+				"fog_sun_scatter": 0.38,
+				"fog_aerial_perspective": 0.52,
+				"sun_color": "#ffe5ba",
+				"sun_energy": 1.48,
+				"sun_pos": Vector3(38.0, 26.0, -40.0),
+				"rim_color": "#7db8ff",
+				"rim_energy": 0.54,
+				"rim_pos": Vector3(-32.0, 18.0, 34.0),
+				"under_color": "#42d8ec",
+				"under_energy": 0.24,
+				"under_pos": Vector3(0.0, -28.0, 4.0),
+				"deck_stone": Vector3(0.048, 0.072, 0.112),
+				"deck_coping": Vector3(0.026, 0.040, 0.066),
+				"deck_med": Vector3(0.022, 0.034, 0.058),
+				"deck_side": Vector3(0.032, 0.048, 0.078),
+				"deck_trim": Vector3(0.72, 0.44, 0.09),
+				"deck_rune": Vector3(0.07, 0.78, 1.0),
+				"deck_emit_scale": 1.0,
+				"plat_base": Vector3(0.095, 0.135, 0.195),
+				"plat_side": Vector3(0.055, 0.082, 0.122),
+				"plat_trim": Vector3(0.86, 0.56, 0.11),
+				"plat_rune": Vector3(0.09, 0.82, 1.0),
+				"plat_emit_scale": 1.0,
+				"rune_albedo": "#6ceeff",
+				"rune_emit": "#3ee6ff",
+				"rune_energy": 2.10,
+				"trim_albedo": "#ffdf82",
+				"trim_emit": "#ffc846",
+				"trim_energy": 1.85,
+				"island_albedo": "#6ceeff",
+				"island_emit": "#3ee6ff",
+				"island_energy": 2.00,
+				"water_deep": Vector3(0.04, 0.58, 0.95),
+				"water_foam": Vector3(0.72, 0.96, 1.0),
+				"cloud_sea_trough": Vector3(0.11, 0.20, 0.40),
+				"cloud_sea_crest": Vector3(0.86, 0.71, 0.52),
+				"cloud_low_top": "#f0dec8",
+				"cloud_low_bot": "#b9c7db",
+				"cloud_low_alpha": 0.58,
+				"cloud_high_top": "#fff1dc",
+				"cloud_high_bot": "#d6e0f0",
+				"cloud_high_alpha": 0.48,
+				"mote_col_a": "#ffd970",
+				"mote_col_b": "#52f0ff",
+				"mote_glow_mult": 1.95,
+			}
 
 
 static func mat(color: String, rough := 0.85) -> StandardMaterial3D:
@@ -43,7 +443,7 @@ static func _glow_mat(albedo: String, emit: String, energy := 1.8, rough := 0.3)
 
 # ---------- sky, lighting & atmosphere ----------
 
-static func _build_atmosphere(parent: Node3D) -> void:
+static func _build_atmosphere(parent: Node3D, refs: Dictionary) -> void:
 	var sky_mat := ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color = Color("#0c2454")
 	sky_mat.sky_horizon_color = Color("#e8b472")
@@ -116,7 +516,7 @@ static func _build_atmosphere(parent: Node3D) -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_max_distance = 90.0
 	parent.add_child(sun)
-	sun.look_at_from_position(Vector3(38.0, 26.0, -40.0), Vector3.ZERO)
+	_aim_light(sun, Vector3(38.0, 26.0, -40.0), Vector3.ZERO)
 
 	# Cool cerulean sky rim / fill light opposite the sun so 3D forms read dramatically from every angle
 	var rim := DirectionalLight3D.new()
@@ -125,7 +525,7 @@ static func _build_atmosphere(parent: Node3D) -> void:
 	rim.light_energy = 0.54
 	rim.shadow_enabled = false
 	parent.add_child(rim)
-	rim.look_at_from_position(Vector3(-32.0, 18.0, 34.0), Vector3.ZERO)
+	_aim_light(rim, Vector3(-32.0, 18.0, 34.0), Vector3.ZERO)
 
 	# Subtle underside arcane bounce light illuminating masonry arches & crystal spires below
 	var under := DirectionalLight3D.new()
@@ -134,12 +534,18 @@ static func _build_atmosphere(parent: Node3D) -> void:
 	under.light_energy = 0.24
 	under.shadow_enabled = false
 	parent.add_child(under)
-	under.look_at_from_position(Vector3(0.0, -28.0, 4.0), Vector3(0.0, -2.0, 0.0))
+	_aim_light(under, Vector3(0.0, -28.0, 4.0), Vector3(0.0, -2.0, 0.0))
+
+	refs["sky_mat"] = sky_mat
+	refs["env"] = env
+	refs["sun"] = sun
+	refs["rim"] = rim
+	refs["under"] = under
 
 
 # ---------- stage architecture (100% collision parity with Stage.LAYOUT) ----------
 
-static func _build_stage(parent: Node3D, anim: _CitadelAnimator) -> void:
+static func _build_stage(parent: Node3D, anim: _CitadelAnimator, refs: Dictionary) -> void:
 	var stone_dark := mat("#2c3747", 0.88)
 	var stone_mid := mat("#3a475a", 0.84)
 	var stone_light := mat("#4c5d73", 0.80)
@@ -149,7 +555,10 @@ static func _build_stage(parent: Node3D, anim: _CitadelAnimator) -> void:
 	var cyan_glow := _glow_mat("#6ceeff", "#3ee6ff", 2.1, 0.22)
 	var gold_glow := _glow_mat("#ffdf82", "#ffc846", 1.85, 0.25)
 
-	for p in Stage.LAYOUT:
+	refs["cyan_glow"] = cyan_glow
+	refs["gold_glow"] = gold_glow
+
+	for p: Array in Stage.LAYOUT:
 		var x: float = p[0]
 		var y: float = p[1]
 		var z: float = p[2]
@@ -159,16 +568,17 @@ static func _build_stage(parent: Node3D, anim: _CitadelAnimator) -> void:
 		var soft: bool = p[7]
 
 		if not soft:
-			_build_main_citadel_deck(parent, anim, Vector3(x, y, z), Vector3(w, h, d),
+			_build_main_citadel_deck(parent, anim, refs, Vector3(x, y, z), Vector3(w, h, d),
 				stone_dark, stone_mid, stone_light, steel_trim, bronze, gold, cyan_glow)
 		else:
-			_build_floating_platform(parent, anim, Vector3(x, y, z), Vector3(w, h, d),
+			_build_floating_platform(parent, anim, refs, Vector3(x, y, z), Vector3(w, h, d),
 				stone_mid, bronze, gold, gold_glow, cyan_glow)
 
 
 static func _build_main_citadel_deck(
 	parent: Node3D,
 	anim: _CitadelAnimator,
+	refs: Dictionary,
 	top_center: Vector3,
 	dims: Vector3,
 	stone_dark: Material,
@@ -195,6 +605,7 @@ static func _build_main_citadel_deck(
 	# Procedural shader renders carved stone tiles, recessed border, and glowing runic compass with zero Z-fighting.
 	var cap_h := 0.42
 	var deck_mat := _main_deck_material(w, d)
+	(refs["main_deck_mats"] as Array).append(deck_mat)
 	_box(deck_root, Vector3(w, cap_h, d), Vector3(0.0, -cap_h * 0.5, 0.0), deck_mat, true)
 
 	# 2. Crisp beveled steel & glowing cyan perimeter trim strictly below Y = 0.0
@@ -352,6 +763,7 @@ static func _build_underside_rock_spires(
 static func _build_floating_platform(
 	parent: Node3D,
 	anim: _CitadelAnimator,
+	refs: Dictionary,
 	top_center: Vector3,
 	dims: Vector3,
 	stone_mid: Material,
@@ -372,6 +784,7 @@ static func _build_floating_platform(
 	# 1. Exact top walking slab (top at local Y = 0.0, exact W x D footprint)
 	var slab_h := minf(0.24, h * 0.5)
 	var deck_mat := _platform_deck_material(w, d)
+	(refs["platform_deck_mats"] as Array).append(deck_mat)
 	_box(plat_root, Vector3(w, slab_h, d), Vector3(0.0, -slab_h * 0.5, 0.0), deck_mat, true)
 
 	# 2. Warm glowing golden runic edge band & bronze housing strictly below top surface
@@ -407,7 +820,7 @@ static func _build_floating_platform(
 
 # ---------- distant floating sky-islands, ancient ruins & waterfalls ----------
 
-static func _build_sky_islands(parent: Node3D, anim: _CitadelAnimator) -> void:
+static func _build_sky_islands(parent: Node3D, anim: _CitadelAnimator, refs: Dictionary) -> void:
 	var vista_root := Node3D.new()
 	vista_root.name = "DistantSkyIslands"
 	parent.add_child(vista_root)
@@ -421,6 +834,9 @@ static func _build_sky_islands(parent: Node3D, anim: _CitadelAnimator) -> void:
 	var ruin_trim := _metal_mat("#b79355", 0.42, 0.7)
 	var cyan_glow := _glow_mat("#6ceeff", "#3ee6ff", 2.0, 0.25)
 	var waterfall_mat := _waterfall_material()
+
+	refs["island_glow"] = cyan_glow
+	refs["waterfall_mat"] = waterfall_mat
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 42
@@ -575,7 +991,7 @@ static func _build_one_island(
 
 # ---------- high-altitude stylized cloud bank & wispy horizon clouds ----------
 
-static func _build_clouds(parent: Node3D) -> void:
+static func _build_clouds(parent: Node3D, refs: Dictionary) -> void:
 	var cloud_root := Node3D.new()
 	cloud_root.name = "SkyClouds"
 	parent.add_child(cloud_root)
@@ -585,7 +1001,8 @@ static func _build_clouds(parent: Node3D) -> void:
 	var sea_mesh := PlaneMesh.new()
 	sea_mesh.size = Vector2(460.0, 460.0)
 	sea.mesh = sea_mesh
-	sea.material_override = _cloud_sea_material()
+	var sea_mat := _cloud_sea_material()
+	sea.material_override = sea_mat
 	sea.position = Vector3(0.0, -42.0, 0.0)
 	sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cloud_root.add_child(sea)
@@ -593,6 +1010,10 @@ static func _build_clouds(parent: Node3D) -> void:
 	# 2. Stylized 3D cloud bank clusters ringing the lower abyss (Y = -36m to -44m)
 	var cloud_low := _cloud_puff_material("#f0dec8", "#b9c7db", 0.58)
 	var cloud_high := _cloud_puff_material("#fff1dc", "#d6e0f0", 0.48)
+
+	refs["cloud_sea_mat"] = sea_mat
+	refs["cloud_low_mat"] = cloud_low
+	refs["cloud_high_mat"] = cloud_high
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 202
 
@@ -647,8 +1068,8 @@ static func _cloud_cluster(
 
 # ---------- ambient floating golden & cyan sky-motes ----------
 
-static func _build_sky_motes(parent: Node3D, anim: _CitadelAnimator) -> void:
-	var count := 104
+static func _build_sky_motes(parent: Node3D, anim: _CitadelAnimator, refs: Dictionary) -> void:
+	var count: int = 104
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
@@ -662,17 +1083,20 @@ static func _build_sky_motes(parent: Node3D, anim: _CitadelAnimator) -> void:
 	mesh.rings = 2
 	mm.mesh = mesh
 
+	var mote_mat := _mote_material()
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = "SkyMotes"
 	mmi.multimesh = mm
-	mmi.material_override = _mote_material()
+	mmi.material_override = mote_mat
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mmi)
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 777
 	var mote_data: Array = []
-	for i in count:
+	var mote_flags := PackedByteArray()
+	mote_flags.resize(count)
+	for i: int in range(count):
 		var ang := rng.randf() * TAU
 		# Keep motes orbiting the outer edge & airspace around the citadel so the center crosshair stays pristine
 		var rad := 13.5 + rng.randf() * 21.0
@@ -681,9 +1105,15 @@ static func _build_sky_motes(parent: Node3D, anim: _CitadelAnimator) -> void:
 		var swirl := (0.04 + rng.randf() * 0.07) * (1.0 if i % 2 == 0 else -1.0)
 		var sz := 0.55 + rng.randf() * 1.15
 		var phase := rng.randf() * TAU
-		var col := Color("#ffd970") if rng.randf() < 0.56 else Color("#52f0ff")
+		var is_primary: bool = rng.randf() < 0.56
+		mote_flags[i] = 0 if is_primary else 1
+		var col := Color("#ffd970") if is_primary else Color("#52f0ff")
 		mm.set_instance_color(i, col)
 		mote_data.append([ang, rad, y0, rise, swirl, sz, phase])
+
+	refs["mote_mm"] = mm
+	refs["mote_mat"] = mote_mat
+	refs["mote_flags"] = mote_flags
 
 	anim.set_motes(mm, mote_data)
 
@@ -697,6 +1127,13 @@ shader_type spatial;
 render_mode cull_back;
 
 uniform vec2 half_size = vec2(14.0, 11.0);
+uniform vec3 stone_base = vec3(0.048, 0.072, 0.112);
+uniform vec3 coping_col = vec3(0.026, 0.040, 0.066);
+uniform vec3 med_col = vec3(0.022, 0.034, 0.058);
+uniform vec3 side_col = vec3(0.032, 0.048, 0.078);
+uniform vec3 gold_col = vec3(0.72, 0.44, 0.09);
+uniform vec3 cyan_col = vec3(0.07, 0.78, 1.0);
+uniform float emit_scale = 1.0;
 
 varying vec3 v_pos;
 varying vec3 v_nrm;
@@ -728,8 +1165,6 @@ void vertex() {
 }
 
 void fragment() {
-	// Linear-space dark-slate citadel stone (~sRGB #3d4b5e) for strong fighter contrast
-	vec3 stone_base = vec3(0.048, 0.072, 0.112);
 	float rough = 0.84;
 	float metal = 0.04;
 	vec3 emit = vec3(0.0);
@@ -754,7 +1189,7 @@ void fragment() {
 		// Outer arena coping border & recessed frame
 		float edge_d = min(half_size.x - abs(p.x), half_size.y - abs(p.y));
 		float coping = 1.0 - smoothstep(0.68, 0.76, edge_d);
-		col = mix(col, vec3(0.026, 0.040, 0.066) + (grain - 0.5) * 0.008, coping * 0.85);
+		col = mix(col, coping_col + (grain - 0.5) * 0.008, coping * 0.85);
 
 		// Recessed inner architectural groove at 1.25m from ledge
 		float groove = ring_mask(edge_d, 1.25, 0.065);
@@ -779,7 +1214,7 @@ void fragment() {
 
 		// Center Runic Compass Medallion (r <= 4.35m)
 		float med_disc = 1.0 - smoothstep(4.24, 4.32, r);
-		col = mix(col, vec3(0.022, 0.034, 0.058) + (grain - 0.5) * 0.007, med_disc * 0.88);
+		col = mix(col, med_col + (grain - 0.5) * 0.007, med_disc * 0.88);
 
 		float med_gold_outer = ring_mask(r, 4.18, 0.085);
 		float med_cyan_ring = ring_mask(r, 3.74, 0.052);
@@ -806,17 +1241,13 @@ void fragment() {
 		float gold_mask = clamp(gold_border + sightlines * 0.65 + corner_line + med_gold_outer + med_gold_inner + card_star, 0.0, 1.0);
 		float cyan_mask = clamp(cyan_edge + med_cyan_ring + rune_glyphs * 0.82 + diag_star * 0.85 + core_seal + core_ring, 0.0, 1.0);
 
-		// Linear-space brushed gold & luminous arcane cyan
-		vec3 gold_col = vec3(0.72, 0.44, 0.09);
-		vec3 cyan_col = vec3(0.07, 0.78, 1.0);
-
 		col = mix(col, gold_col, gold_mask);
 		col = mix(col, cyan_col, cyan_mask);
 		metal = mix(metal, 0.76, gold_mask);
 		rough = mix(rough, 0.30, clamp(gold_mask + cyan_mask, 0.0, 1.0));
 
-		emit += gold_col * (med_gold_outer * 0.55 + card_star * 0.85 + gold_border * 0.28) * pulse;
-		emit += cyan_col * (cyan_edge * 1.25 + med_cyan_ring * 1.45 + rune_glyphs * 1.25 + diag_star * 1.35 + (core_seal + core_ring) * 1.75) * pulse;
+		emit += gold_col * (med_gold_outer * 0.55 + card_star * 0.85 + gold_border * 0.28) * pulse * emit_scale;
+		emit += cyan_col * (cyan_edge * 1.25 + med_cyan_ring * 1.45 + rune_glyphs * 1.25 + diag_star * 1.35 + (core_seal + core_ring) * 1.75) * pulse * emit_scale;
 
 		ALBEDO = col;
 	} else {
@@ -824,7 +1255,7 @@ void fragment() {
 		float side_u = abs(v_nrm.x) > 0.5 ? v_pos.z : v_pos.x;
 		float block_seam = 1.0 - smoothstep(0.46, 0.49, abs(fract(side_u / 2.0) - 0.5));
 		float g = vnoise(vec2(side_u * 2.0, v_pos.y * 4.0));
-		ALBEDO = (vec3(0.032, 0.048, 0.078) + (g - 0.5) * 0.012) * mix(0.62, 1.0, block_seam);
+		ALBEDO = (side_col + (g - 0.5) * 0.012) * mix(0.62, 1.0, block_seam);
 	}
 
 	ROUGHNESS = rough;
@@ -845,6 +1276,11 @@ shader_type spatial;
 render_mode cull_back;
 
 uniform vec2 half_size = vec2(3.0, 2.0);
+uniform vec3 base_col = vec3(0.095, 0.135, 0.195);
+uniform vec3 side_col = vec3(0.055, 0.082, 0.122);
+uniform vec3 gold_col = vec3(0.86, 0.56, 0.11);
+uniform vec3 cyan_col = vec3(0.09, 0.82, 1.0);
+uniform float emit_scale = 1.0;
 
 varying vec3 v_pos;
 varying vec3 v_nrm;
@@ -865,8 +1301,6 @@ void vertex() {
 }
 
 void fragment() {
-	// Linear-space honed sky-slate (~sRGB #55667c) so floating platforms read distinct from main deck
-	vec3 base = vec3(0.095, 0.135, 0.195);
 	float rough = 0.78;
 	float metal = 0.08;
 	vec3 emit = vec3(0.0);
@@ -876,7 +1310,7 @@ void fragment() {
 		vec2 tf = abs(fract(p) - 0.5);
 		float seam = 1.0 - smoothstep(0.465, 0.492, max(tf.x, tf.y));
 		float tv = (hash21(floor(p)) - 0.5) * 0.018;
-		vec3 col = (base + vec3(tv)) * mix(0.65, 1.0, seam);
+		vec3 col = (base_col + vec3(tv)) * mix(0.65, 1.0, seam);
 
 		float edge_d = min(half_size.x - abs(p.x), half_size.y - abs(p.y));
 		float border = ring_mask(edge_d, 0.22, 0.055);
@@ -886,8 +1320,6 @@ void fragment() {
 		float core = 1.0 - smoothstep(0.14, 0.20, r);
 
 		float pulse = 0.88 + 0.12 * sin(TIME * 2.0);
-		vec3 gold_col = vec3(0.86, 0.56, 0.11);
-		vec3 cyan_col = vec3(0.09, 0.82, 1.0);
 
 		float gmask = clamp(border + sigil_ring, 0.0, 1.0);
 		float cmask = clamp(diamond + core, 0.0, 1.0);
@@ -895,10 +1327,10 @@ void fragment() {
 		col = mix(col, cyan_col, cmask);
 		metal = mix(metal, 0.72, gmask);
 		rough = mix(rough, 0.30, clamp(gmask + cmask, 0.0, 1.0));
-		emit = gold_col * (border * 0.75 + sigil_ring * 1.05) * pulse + cyan_col * cmask * 1.45 * pulse;
+		emit = (gold_col * (border * 0.75 + sigil_ring * 1.05) + cyan_col * cmask * 1.45) * pulse * emit_scale;
 		ALBEDO = col;
 	} else {
-		ALBEDO = vec3(0.055, 0.082, 0.122);
+		ALBEDO = side_col;
 	}
 
 	ROUGHNESS = rough;
@@ -917,6 +1349,9 @@ static func _waterfall_material() -> ShaderMaterial:
 	sh.code = """
 shader_type spatial;
 render_mode cull_disabled, depth_draw_never;
+
+uniform vec3 water_deep = vec3(0.04, 0.58, 0.95);
+uniform vec3 water_foam = vec3(0.72, 0.96, 1.0);
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(127.1, 311.7));
@@ -943,7 +1378,7 @@ void fragment() {
 	float edge_x = smoothstep(0.0, 0.24, uv.x) * smoothstep(1.0, 0.76, uv.x);
 	float edge_y = smoothstep(0.0, 0.08, uv.y) * smoothstep(1.0, 0.68, uv.y);
 
-	vec3 col = mix(vec3(0.04, 0.58, 0.95), vec3(0.72, 0.96, 1.0), foam);
+	vec3 col = mix(water_deep, water_foam, foam);
 	ALBEDO = col;
 	EMISSION = col * (1.05 + foam * 0.95);
 	ROUGHNESS = 0.25;
@@ -960,6 +1395,9 @@ static func _cloud_sea_material() -> ShaderMaterial:
 	sh.code = """
 shader_type spatial;
 render_mode cull_disabled, unshaded, depth_draw_never;
+
+uniform vec3 trough_col = vec3(0.11, 0.20, 0.40);
+uniform vec3 crest_col = vec3(0.86, 0.71, 0.52);
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(127.1, 311.7));
@@ -996,9 +1434,7 @@ void fragment() {
 	float n = fbm(centered * 7.5 + drift);
 	float billow = smoothstep(0.28, 0.78, n);
 
-	vec3 trough = vec3(0.11, 0.20, 0.40);
-	vec3 crest = vec3(0.86, 0.71, 0.52);
-	vec3 col = mix(trough, crest, billow);
+	vec3 col = mix(trough_col, crest_col, billow);
 
 	float inner_open = smoothstep(0.03, 0.14, dist);
 	float outer_fade = 1.0 - smoothstep(0.52, 0.96, dist);
@@ -1047,8 +1483,10 @@ static func _mote_material() -> ShaderMaterial:
 shader_type spatial;
 render_mode unshaded, cull_disabled;
 
+uniform float glow_mult = 1.95;
+
 void fragment() {
-	ALBEDO = COLOR.rgb * 1.95;
+	ALBEDO = COLOR.rgb * glow_mult;
 }
 """
 	var m := ShaderMaterial.new()

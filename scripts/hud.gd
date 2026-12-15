@@ -18,6 +18,26 @@ const SLATE := Color(0.55, 0.62, 0.74, 0.55)
 const GLASS_BG := Color(0.04, 0.06, 0.12, 0.78)
 const GLASS_BORDER := Color(0.45, 0.58, 0.82, 0.38)
 
+const FIGHTER_ACCENTS := {
+	"hammer": Color("#ffcf4a"),      # Forge Gold
+	"wizard": Color("#c9a6ff"),      # Arcane Violet
+	"bender": Color("#4ee0c8"),      # Elemental Jade
+	"spiderguy": Color("#3cf2e0"),   # Silk Neon-Teal
+	"captain": Color("#6ec8ff"),     # Tactical Sky
+	"cube": Color("#f2b63d"),        # Mason Mustard-Gold
+}
+
+const STATUS_SPECS := {
+	"held": ["HELD!", Color("#c9a6ff"), Color(0.24, 0.12, 0.38, 0.94)],
+	"rooted": ["ROOTED", Color("#f2b655"), Color(0.32, 0.20, 0.08, 0.94)],
+	"webbed": ["WEBBED", Color("#3cf2e0"), Color(0.06, 0.26, 0.26, 0.94)],
+	"scorched": ["SCORCHED", Color("#ff853b"), Color(0.38, 0.14, 0.06, 0.94)],
+	"iced": ["ICED", Color("#8be8ff"), Color(0.08, 0.24, 0.36, 0.94)],
+	"brace": ["BRACE", Color("#6ae8ba"), Color(0.08, 0.28, 0.22, 0.94)],
+	"invuln": ["INVULN", Color("#7ce6ff"), Color(0.08, 0.26, 0.38, 0.94)],
+	"danger": ["DANGER", Color("#ff4c5b"), Color(0.38, 0.07, 0.11, 0.94)],
+}
+
 # ---- Public API variables (strictly preserved for main.gd & tests) ----
 var compass: Control
 var arrows := {}
@@ -57,11 +77,36 @@ var _float_fill: Panel
 var _float_fill_style: StyleBoxFlat
 var _float_bar_w := 124.0
 
+var _charge_center: CenterContainer
+var _charge_wrap: PanelContainer
+var _charge_wrap_style: StyleBoxFlat
+var _charge_label: Label
+var _charge_val: Label
+var _charge_bar: ChargeBarDraw
+
+var _kit_center: CenterContainer
+var _kit_pill: PanelContainer
+var _kit_pill_style: StyleBoxFlat
+
+var _hunch_center: CenterContainer
+var _hunch_pill: PanelContainer
+var _hunch_pill_style: StyleBoxFlat
+
+var _barrier_card: PanelContainer
+var _barrier_card_style: StyleBoxFlat
+var _barrier_state_label: Label
+var _barrier_bar: BarrierBarDraw
+
 var _player_card: PanelContainer
 var _player_card_style: StyleBoxFlat
 var _player_accent_style: StyleBoxFlat
 var _fighter_badge: Label
 var _status_badge: Label
+var _status_row: HBoxContainer
+var _status_chips: Array[PanelContainer] = []
+var _status_chip_labels: Array[Label] = []
+var _status_chip_styles := {}
+var _last_status_key := ""
 var _my_pips: Array = []
 var _rec_pips := {}
 var _rec_labels := {}
@@ -244,6 +289,74 @@ class TrackerDraw extends Control:
 		draw_colored_polygon(poly, accent)
 
 
+class BarrierBarDraw extends Control:
+	var frac := 1.0
+	var wait_frac := 0.0
+	var broken := false
+	var recharging := false
+	var pulse := 0.0
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		if w <= 2.0 or h <= 2.0:
+			return
+		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.03, 0.06, 0.12, 0.94))
+		var inner_w := w - 2.0
+		var inner_h := h - 2.0
+		if broken:
+			var cd_w := clampf(wait_frac, 0.0, 1.0) * inner_w
+			var warn_col := Color("#ff5a4a").lerp(Color("#ffb057"), 0.45 + 0.55 * pulse)
+			if cd_w > 0.5:
+				draw_rect(Rect2(1.0, 1.0, cd_w, inner_h), Color(warn_col.r, warn_col.g, warn_col.b, 0.52))
+				draw_line(Vector2(1.0 + cd_w, 1.0), Vector2(1.0 + cd_w, h - 1.0), Color(1.0, 0.88, 0.72, 0.9), 1.5)
+		else:
+			var fill_w := clampf(frac, 0.0, 1.0) * inner_w
+			if fill_w > 0.5:
+				var base_col := Color("#3de2ff").lerp(Color("#8fefff"), 0.35 + 0.25 * pulse)
+				if recharging:
+					base_col = base_col.lerp(Color("#ffd26a"), 0.24 + 0.28 * pulse)
+				draw_rect(Rect2(1.0, 1.0, fill_w, inner_h), base_col)
+				draw_rect(Rect2(1.0, 1.0, fill_w, maxf(1.5, inner_h * 0.38)), Color(0.88, 0.98, 1.0, 0.45))
+				if frac < 0.995:
+					draw_line(Vector2(1.0 + fill_w, 1.0), Vector2(1.0 + fill_w, h - 1.0), Color(0.92, 1.0, 1.0, 0.95), 2.0)
+		var cell_w := inner_w / 10.0
+		for i in range(1, 10):
+			var x := 1.0 + cell_w * float(i)
+			draw_line(Vector2(x, 1.0), Vector2(x, h - 1.0), Color(0.02, 0.04, 0.09, 0.72), 1.2)
+		var border_col := Color(1.0, 0.48, 0.34, 0.75 + 0.25 * pulse) if broken \
+			else (Color(0.55, 0.92, 1.0, 0.78 + 0.22 * pulse) if recharging else Color(0.45, 0.86, 1.0, 0.65))
+		draw_rect(Rect2(0.5, 0.5, w - 1.0, h - 1.0), border_col, false, 1.2)
+
+
+class ChargeBarDraw extends Control:
+	var frac := 0.0
+	var pulse := 0.0
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		if w <= 2.0 or h <= 2.0:
+			return
+		var full := frac >= 0.995
+		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.03, 0.07, 0.14, 0.94))
+		var inner_w := w - 2.0
+		var inner_h := h - 2.0
+		var fill_w := clampf(frac, 0.0, 1.0) * inner_w
+		if fill_w > 0.5:
+			var col := Color("#5bc2ff").lerp(Color("#4cf2ff"), clampf(frac, 0.0, 1.0))
+			if full:
+				col = col.lerp(Color("#e8ffff"), 0.35 + 0.45 * pulse)
+			draw_rect(Rect2(1.0, 1.0, fill_w, inner_h), col)
+			draw_rect(Rect2(1.0, 1.0, fill_w, maxf(1.5, inner_h * 0.40)), Color(1.0, 1.0, 1.0, 0.45))
+		var cell_w := inner_w / 6.0
+		for i in range(1, 6):
+			var x := 1.0 + cell_w * float(i)
+			draw_line(Vector2(x, 1.0), Vector2(x, h - 1.0), Color(0.02, 0.05, 0.10, 0.72), 1.2)
+		var border_col := Color(0.75, 0.98, 1.0, 0.85 + 0.15 * pulse) if full else Color(0.43, 0.78, 1.0, 0.65)
+		draw_rect(Rect2(0.5, 0.5, w - 1.0, h - 1.0), border_col, false, 1.2)
+
+
 # ==============================================================================
 # Static Styling Helpers (usable by main.gd for Title / Select / Pause / Results)
 # ==============================================================================
@@ -350,6 +463,13 @@ static func style_stat_row(
 static func heat_color(dmg: float) -> Color:
 	var t := clampf(dmg / 150.0, 0.0, 1.0)
 	return Color(1.0, (255.0 - 170.0 * t) / 255.0, (255.0 - 235.0 * minf(1.0, t * 1.6)) / 255.0)
+
+
+## Cohesive hero signature accent colour for each of the 6 fighters (usable by HUD & menus).
+static func fighter_accent(fighter: String) -> Color:
+	if FIGHTER_ACCENTS.has(fighter):
+		return FIGHTER_ACCENTS[fighter]
+	return GOLD
 
 
 # ==============================================================================
@@ -516,30 +636,114 @@ func build(layer: CanvasLayer, tag := "", small := false) -> void:
 	_float_fill.add_theme_stylebox_override("panel", _float_fill_style)
 	bar_track.add_child(_float_fill)
 
-	# Kit status line (THE BENDER, SPIDER-GUY, CAPTAIN, CUBE GUY): ROOTED / WEBBED / BLOCKS / CHARGE / air tools,
-	# centered just under the float bar so it never covers the view
-	kit_label = label(12 if small else 14, ICE, 4)
-	kit_label.anchor_left = 0.0
-	kit_label.anchor_right = 1.0
-	kit_label.anchor_top = 0.5
-	kit_label.anchor_bottom = 0.5
-	kit_label.offset_top = 106.0 if small else 134.0
-	kit_label.offset_bottom = 126.0 if small else 158.0
+	# 5b. Sleek Master Captain Guy Arc Pistol Charge Bar (same slot as Wizard float bar)
+	_charge_center = CenterContainer.new()
+	_charge_center.anchor_left = 0.0
+	_charge_center.anchor_right = 1.0
+	_charge_center.anchor_top = 0.5
+	_charge_center.anchor_bottom = 0.5
+	_charge_center.offset_top = 78.0 if small else 102.0
+	_charge_center.offset_bottom = 102.0 if small else 128.0
+	_charge_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_charge_center)
+
+	_charge_wrap = PanelContainer.new()
+	_charge_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_charge_wrap_style = make_panel_style(Color(0.03, 0.07, 0.14, 0.86), Color(0.43, 0.78, 1.0, 0.72), 10, 1, 8)
+	_charge_wrap_style.shadow_color = Color(0.24, 0.80, 1.0, 0.36)
+	_charge_wrap_style.content_margin_left = 10
+	_charge_wrap_style.content_margin_right = 10
+	_charge_wrap_style.content_margin_top = 4
+	_charge_wrap_style.content_margin_bottom = 4
+	_charge_wrap.add_theme_stylebox_override("panel", _charge_wrap_style)
+	_charge_wrap.modulate.a = 0.0
+	_charge_center.add_child(_charge_wrap)
+
+	var charge_row := HBoxContainer.new()
+	charge_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	charge_row.add_theme_constant_override("separation", 8)
+	charge_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_charge_wrap.add_child(charge_row)
+
+	_charge_label = label(10 if small else 11, Color("#8ee6ff"), 3)
+	_charge_label.text = "ARC CHARGE"
+	charge_row.add_child(_charge_label)
+
+	_charge_bar = ChargeBarDraw.new()
+	_charge_bar.custom_minimum_size = Vector2(92.0 if small else 124.0, 8.0 if small else 10.0)
+	_charge_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_charge_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	charge_row.add_child(_charge_bar)
+
+	_charge_val = label(10 if small else 11, Color("#d4f7ff"), 3)
+	_charge_val.text = "0%"
+	_charge_val.custom_minimum_size = Vector2(36.0 if small else 42.0, 0.0)
+	_charge_val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	charge_row.add_child(_charge_val)
+
+	# 5c. Glassmorphic Kit Status Pill (auto-fading dark plate around kit_label for sky legibility)
+	_kit_center = CenterContainer.new()
+	_kit_center.anchor_left = 0.0
+	_kit_center.anchor_right = 1.0
+	_kit_center.anchor_top = 0.5
+	_kit_center.anchor_bottom = 0.5
+	_kit_center.offset_top = 106.0 if small else 134.0
+	_kit_center.offset_bottom = 132.0 if small else 164.0
+	_kit_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_kit_center)
+
+	_kit_pill = PanelContainer.new()
+	_kit_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_kit_pill_style = make_panel_style(Color(0.04, 0.06, 0.12, 0.84), GLASS_BORDER, 10, 1, 8)
+	_kit_pill_style.content_margin_left = 10 if small else 14
+	_kit_pill_style.content_margin_right = 10 if small else 14
+	_kit_pill_style.content_margin_top = 3 if small else 4
+	_kit_pill_style.content_margin_bottom = 3 if small else 4
+	_kit_pill.add_theme_stylebox_override("panel", _kit_pill_style)
+	_kit_pill.modulate.a = 0.0
+	_kit_center.add_child(_kit_pill)
+
+	kit_label = label(11 if small else 13, ICE, 3)
 	kit_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	kit_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	kit_label.modulate.a = 0.0
-	layer.add_child(kit_label)
+	_kit_pill.add_child(kit_label)
 
-	hunch_label = label(18 if small else 20, KIT_TEAL, 4)   # SPIDER-GUY's HUNCH tell, just above the crosshair
-	hunch_label.set_anchors_preset(Control.PRESET_CENTER)
-	hunch_label.size = Vector2(200, 26)
-	hunch_label.position = Vector2(-100, -52)
+	# 5d. SPIDER-GUY's pulsing sixth-sense HUNCH warning badge above the reticle (clears aim & compass)
+	_hunch_center = CenterContainer.new()
+	_hunch_center.anchor_left = 0.0
+	_hunch_center.anchor_right = 1.0
+	_hunch_center.anchor_top = 0.5
+	_hunch_center.anchor_bottom = 0.5
+	_hunch_center.offset_top = -78.0 if small else -100.0
+	_hunch_center.offset_bottom = -50.0 if small else -64.0
+	_hunch_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_hunch_center)
+
+	_hunch_pill = PanelContainer.new()
+	_hunch_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hunch_pill_style = make_panel_style(Color(0.02, 0.13, 0.16, 0.90), Color("#3cf2e0"), 10, 2, 12)
+	_hunch_pill_style.shadow_color = Color(0.24, 0.95, 0.88, 0.55)
+	_hunch_pill_style.content_margin_left = 12 if small else 16
+	_hunch_pill_style.content_margin_right = 12 if small else 16
+	_hunch_pill_style.content_margin_top = 3 if small else 4
+	_hunch_pill_style.content_margin_bottom = 3 if small else 4
+	_hunch_pill.add_theme_stylebox_override("panel", _hunch_pill_style)
+	_hunch_pill.modulate.a = 0.0
+	_hunch_center.add_child(_hunch_pill)
+
+	hunch_label = label(15 if small else 19, Color("#7dfff0"), 4)
 	hunch_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hunch_label.text = "!   HUNCH   !"
+	hunch_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hunch_label.text = "⚡ HUNCH!"
 	hunch_label.modulate.a = 0.0
-	layer.add_child(hunch_label)
+	_hunch_pill.add_child(hunch_label)
 
-	# 6. Bottom-Left Player Status Card (glass panel, fighter badge, damage %, stock pips, recovery pips)
+	# 6. Bottom-Left Player Status Card (glass panel, fighter badge, status chips, damage %, stock & recovery pips)
 	_build_player_card(layer, small)
+
+	# 6b. MASTER CAPTAIN GUY's glowing BARRIER Tactical Plate (sits cleanly above the Player Card)
+	_build_barrier_card(layer, small)
 
 	# 7. Top-Right Opponent Status Card (matching glass plate, rival name, damage %, stock pips)
 	_build_opponent_card(layer, small)
@@ -556,17 +760,6 @@ func build(layer: CanvasLayer, tag := "", small := false) -> void:
 	_tag_panel.add_theme_stylebox_override("panel", tag_sb)
 	_tag_panel.visible = tag != ""
 	layer.add_child(_tag_panel)
-
-	# MASTER CAPTAIN GUY's BARRIER bar: BARRIER ▮▮▮▮▮▮▯▯▯▯ 18, sitting just above your status card
-	barrier_label = label(14 if small else 17, BARRIER_BLUE, 5)
-	barrier_label.anchor_top = 1.0
-	barrier_label.anchor_bottom = 1.0
-	barrier_label.offset_left = 18.0 if small else 26.0
-	barrier_label.offset_right = 360.0
-	barrier_label.offset_top = -132.0 if small else -172.0
-	barrier_label.offset_bottom = -108.0 if small else -144.0
-	barrier_label.visible = false
-	layer.add_child(barrier_label)
 
 	tag_label = label(roundi(24 * _scale), GOLD, 5)
 	tag_label.text = tag
@@ -653,6 +846,19 @@ func _init_shared_styles() -> void:
 		_atk_pill_styles[cat] = psb
 		_atk_tag_styles[cat] = _make_chip_style(Color(c.r * 0.26, c.g * 0.26, c.b * 0.28, 0.92), c)
 
+	# Live status effect chip styles (SCORCHED, ICED, WEBBED, ROOTED, BRACE, HELD!, INVULN, DANGER)
+	_status_chip_styles = {}
+	for skey: String in STATUS_SPECS:
+		var spec: Array = STATUS_SPECS[skey]
+		var fg: Color = spec[1]
+		var bg: Color = spec[2]
+		var sb := make_panel_style(bg, Color(fg.r, fg.g, fg.b, 0.85), 5, 1, 0)
+		sb.content_margin_left = 4 if _small else 6
+		sb.content_margin_right = 4 if _small else 6
+		sb.content_margin_top = 1
+		sb.content_margin_bottom = 1
+		_status_chip_styles[skey] = sb
+
 
 func _make_chip_style(bg: Color, border: Color) -> StyleBoxFlat:
 	var sb := make_panel_style(bg, Color(border.r, border.g, border.b, 0.78), 5, 1, 0)
@@ -672,7 +878,7 @@ func _build_player_card(layer: CanvasLayer, small: bool) -> void:
 	var pad_x := 16.0 if small else 24.0
 	var pad_y := 12.0 if small else 22.0
 	var card_h := 88.0 if small else 118.0
-	var card_w := 214.0 if small else 268.0
+	var card_w := 236.0 if small else 296.0
 	_player_card.offset_left = pad_x
 	_player_card.offset_right = pad_x + card_w
 	_player_card.offset_top = -(pad_y + card_h)
@@ -708,20 +914,44 @@ func _build_player_card(layer: CanvasLayer, small: bool) -> void:
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	outer.add_child(col)
 
-	# Row 1: Fighter Name Badge + live status tag
+	# Row 1: Fighter Name Badge + live color-coded Status Effect Chips strip
 	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 4 if small else 6)
 	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(header)
 
-	_fighter_badge = label(10 if small else 12, Color(0.80, 0.88, 1.0, 0.92), 3)
+	_fighter_badge = label(10 if small else 12, GOLD.lerp(WHITE, 0.22), 3)
 	_fighter_badge.text = "HAMMER"
+	_fighter_badge.clip_text = true
 	_fighter_badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_fighter_badge)
 
+	# Hidden compat label synced with top-priority status text; chips below render visually
 	_status_badge = label(10 if small else 11, GOLD, 3)
 	_status_badge.text = ""
+	_status_badge.visible = false
 	_status_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	header.add_child(_status_badge)
+
+	_status_row = HBoxContainer.new()
+	_status_row.alignment = BoxContainer.ALIGNMENT_END
+	_status_row.add_theme_constant_override("separation", 3 if small else 4)
+	_status_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(_status_row)
+
+	_status_chips.clear()
+	_status_chip_labels.clear()
+	for _s in 2:
+		var chip := PanelContainer.new()
+		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		chip.visible = false
+		_status_row.add_child(chip)
+		var slbl := label(8 if small else 9, WHITE, 2)
+		slbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		slbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		chip.add_child(slbl)
+		_status_chips.append(chip)
+		_status_chip_labels.append(slbl)
 
 	# Row 2: Oversized punchy Damage % + Glowing Stock Pips
 	var hero := HBoxContainer.new()
@@ -775,6 +1005,63 @@ func _build_player_card(layer: CanvasLayer, small: bool) -> void:
 		_rec_labels[key] = lbl
 
 
+func _build_barrier_card(layer: CanvasLayer, small: bool) -> void:
+	_barrier_card = PanelContainer.new()
+	_barrier_card.anchor_left = 0.0
+	_barrier_card.anchor_right = 0.0
+	_barrier_card.anchor_top = 1.0
+	_barrier_card.anchor_bottom = 1.0
+	var pad_x := 16.0 if small else 24.0
+	var card_w := 236.0 if small else 296.0
+	var b_bottom := -106.0 if small else -148.0
+	var b_h := 36.0 if small else 46.0
+	_barrier_card.offset_left = pad_x
+	_barrier_card.offset_right = pad_x + card_w
+	_barrier_card.offset_top = b_bottom - b_h
+	_barrier_card.offset_bottom = b_bottom
+	_barrier_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_barrier_card.visible = false
+
+	_barrier_card_style = make_panel_style(
+		Color(0.03, 0.07, 0.14, 0.86),
+		Color(0.36, 0.86, 1.0, 0.72),
+		9 if small else 11, 2, 10
+	)
+	_barrier_card_style.shadow_color = Color(0.24, 0.82, 1.0, 0.36)
+	_barrier_card_style.content_margin_left = 10 if small else 12
+	_barrier_card_style.content_margin_right = 10 if small else 12
+	_barrier_card_style.content_margin_top = 4 if small else 6
+	_barrier_card_style.content_margin_bottom = 5 if small else 7
+	_barrier_card.add_theme_stylebox_override("panel", _barrier_card_style)
+	layer.add_child(_barrier_card)
+
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 3 if small else 5)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_barrier_card.add_child(v)
+
+	var top_row := HBoxContainer.new()
+	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(top_row)
+
+	barrier_label = label(10 if small else 12, BARRIER_BLUE, 3)
+	barrier_label.text = "◈ BARRIER  30 / 30"
+	barrier_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	barrier_label.visible = false
+	top_row.add_child(barrier_label)
+
+	_barrier_state_label = label(9 if small else 10, Color("#4ce6ff"), 2)
+	_barrier_state_label.text = "FULL"
+	_barrier_state_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	top_row.add_child(_barrier_state_label)
+
+	_barrier_bar = BarrierBarDraw.new()
+	_barrier_bar.custom_minimum_size = Vector2(0.0, 8.0 if small else 11.0)
+	_barrier_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_barrier_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(_barrier_bar)
+
+
 func _build_opponent_card(layer: CanvasLayer, small: bool) -> void:
 	_opp_card = PanelContainer.new()
 	_opp_card.anchor_left = 1.0
@@ -783,7 +1070,7 @@ func _build_opponent_card(layer: CanvasLayer, small: bool) -> void:
 	_opp_card.anchor_bottom = 0.0
 	var pad_x := 16.0 if small else 24.0
 	var pad_y := 10.0 if small else 16.0
-	var card_w := 178.0 if small else 224.0
+	var card_w := 190.0 if small else 240.0
 	var card_h := 58.0 if small else 76.0
 	_opp_card.offset_left = -(pad_x + card_w)
 	_opp_card.offset_right = -pad_x
@@ -1075,15 +1362,40 @@ func _update_tracker_impl(cam: Camera3D, opp_pos: Vector3, opp_dmg: float, activ
 # ==============================================================================
 
 func update_stocks(me: Body, opp_name: String, opp: Body) -> void:
+	_barrier_card.visible = me.armored
 	barrier_label.visible = me.armored
-	if me.armored:                                 # your BARRIER: 10 cells, the points, and when it's coming back
-		var n := ceili(me.barrier / Kit.BARRIER_MAX * 10.0)
-		barrier_label.text = "BARRIER  " + "▮".repeat(n) + "▯".repeat(10 - n) + "  %d" % roundi(me.barrier)
-		if me.barrier <= 0.0:
-			barrier_label.text += "  BROKEN"
-		elif me.barrier_wait <= 0.0 and me.barrier < Kit.BARRIER_MAX:
-			barrier_label.text += "  recharging"
-		barrier_label.add_theme_color_override("font_color", BARRIER_BLUE if me.barrier > 0.0 else Color("#ff8a6a"))
+	if me.armored:
+		var frac := clampf(me.barrier / Kit.BARRIER_MAX, 0.0, 1.0)
+		var is_broken := me.barrier <= 0.0
+		var is_recharging := (not is_broken) and me.barrier_wait <= 0.0 and me.barrier < Kit.BARRIER_MAX
+		var pulse := 0.5 + 0.5 * sin(_clock * (8.5 if is_broken else 6.0))
+		barrier_label.text = "◈ BARRIER  %d / %d" % [roundi(me.barrier), roundi(Kit.BARRIER_MAX)]
+		if is_broken:
+			_barrier_state_label.text = "BROKEN · %.1fs" % maxf(0.0, me.barrier_wait)
+			var warn := Color("#ff6f59").lerp(Color("#ffc064"), pulse)
+			barrier_label.add_theme_color_override("font_color", warn)
+			_barrier_state_label.add_theme_color_override("font_color", warn)
+			_barrier_card_style.border_color = Color(warn.r, warn.g, warn.b, 0.72 + 0.25 * pulse)
+			_barrier_card_style.shadow_color = Color(1.0, 0.38, 0.24, 0.28 + 0.30 * pulse)
+		elif is_recharging:
+			_barrier_state_label.text = "RECHARGING"
+			var rcol := Color("#5ae8ff").lerp(Color("#ffd678"), 0.28 + 0.32 * pulse)
+			barrier_label.add_theme_color_override("font_color", Color("#98f0ff"))
+			_barrier_state_label.add_theme_color_override("font_color", rcol)
+			_barrier_card_style.border_color = Color(rcol.r, rcol.g, rcol.b, 0.78)
+			_barrier_card_style.shadow_color = Color(0.32, 0.88, 1.0, 0.32 + 0.24 * pulse)
+		else:
+			_barrier_state_label.text = "FULL" if frac >= 0.995 else "ACTIVE"
+			barrier_label.add_theme_color_override("font_color", Color("#9beaff"))
+			_barrier_state_label.add_theme_color_override("font_color", Color("#4ce6ff") if frac >= 0.995 else Color("#6ec8ff"))
+			_barrier_card_style.border_color = Color(0.36, 0.86, 1.0, 0.72)
+			_barrier_card_style.shadow_color = Color(0.24, 0.82, 1.0, 0.36)
+		_barrier_bar.frac = frac
+		_barrier_bar.wait_frac = clampf(1.0 - me.barrier_wait / Kit.BARRIER_DELAY, 0.0, 1.0)
+		_barrier_bar.broken = is_broken
+		_barrier_bar.recharging = is_recharging
+		_barrier_bar.pulse = pulse
+		_barrier_bar.queue_redraw()
 
 	var my_d := roundi(me.damage)
 	var opp_d := roundi(opp.damage)
@@ -1097,14 +1409,15 @@ func update_stocks(me: Body, opp_name: String, opp: Body) -> void:
 		_pop_damage(stocks_label, true)
 	_last_my_dmg = me.damage
 
-	# Border heat tint on player card at high %
+	# Signature fighter border/capsule tint, switching cleanly to crimson at >=100% danger
 	if me.damage >= 100.0:
 		var danger_t := clampf((me.damage - 100.0) / 80.0, 0.0, 1.0)
-		_player_card_style.border_color = GLASS_BORDER.lerp(Color(1.0, 0.25, 0.30, 0.90), 0.45 + 0.55 * danger_t)
+		_player_card_style.border_color = GLASS_BORDER.lerp(Color(1.0, 0.25, 0.30, 0.92), 0.48 + 0.52 * danger_t)
 		_set_player_accent(CRIMSON)
 	else:
-		_player_card_style.border_color = GLASS_BORDER
-		_set_player_accent(VIOLET if _last_fighter == "wizard" else GOLD)
+		var acc := fighter_accent(_last_fighter)
+		_player_card_style.border_color = GLASS_BORDER.lerp(Color(acc.r, acc.g, acc.b, 0.72), 0.45)
+		_set_player_accent(acc)
 
 	# Player stock pips
 	if me.stocks != _last_my_stocks:
@@ -1182,26 +1495,15 @@ func update(dt: float, player: Node, projectiles: Node, hide_banner := false) ->
 	if hide_banner:
 		_combo_panel.modulate.a = 0.0
 
-	# 3. Fighter badge + live status + recovery resource pips
+	# 3. Fighter badge + signature theme + live Status Effect Chips + recovery resource pips
 	var pb: Body = player.b
 	if player.fighter != _last_fighter:
 		_last_fighter = player.fighter
 		var info: Dictionary = Fighters.INFO.get(player.fighter, {})
-		_fighter_badge.text = String(info.get("name", player.fighter.to_upper()))
-		if pb.damage < 100.0:
-			_set_player_accent(VIOLET if player.fighter == "wizard" else GOLD)
+		_fighter_badge.text = String(info.get("short" if _small else "name", player.fighter.to_upper()))
+		_apply_fighter_theme(player.fighter, pb.damage >= 100.0)
 
-	if pb.held_t > 0.0:
-		_status_badge.text = "HELD!"
-		_status_badge.add_theme_color_override("font_color", VIOLET)
-	elif pb.invuln > 0.0:
-		_status_badge.text = "INVULN"
-		_status_badge.add_theme_color_override("font_color", SKY)
-	elif pb.damage >= 100.0:
-		_status_badge.text = "DANGER"
-		_status_badge.add_theme_color_override("font_color", CRIMSON)
-	else:
-		_status_badge.text = ""
+	_update_status_chips(pb)
 
 	var jump_ready: bool = pb.grounded or pb.air_jumps < Tune.MAX_AIR_JUMPS
 	var up_ready: bool = pb.grounded or not pb.used_up
@@ -1235,10 +1537,12 @@ func update(dt: float, player: Node, projectiles: Node, hide_banner := false) ->
 	var swinging: bool = player.swing.phase == "active" or player.swing.phase == "windup"
 
 	# Dynamic reticle
-	var ret_col := VIOLET if holding else (EMBER if (on and is_spec) else (SKY if (on and is_air) else Color(1, 1, 1, 0.88)))
+	var charging_arc: bool = player.fighter == "captain" and on and aim.kind == "special" and aim.dir == "neutral"
+	var hunch_cue: bool = (not hide_banner) and player.fighter == "spiderguy" and pb.hunch_t > 0.0
+	var ret_col := VIOLET if holding else (Color("#4cf2ff") if charging_arc else (Color("#3cf2e0") if hunch_cue else (EMBER if (on and is_spec) else (SKY if (on and is_air) else Color(1, 1, 1, 0.88)))))
 	var base_gap := 5.0 if _small else 6.0
 	var target_gap := base_gap + (5.5 if swinging else (3.5 if (on and is_spec) else (2.0 if on else 0.0)))
-	var target_ring := 0.75 if (on or holding) else (0.45 if swinging else 0.0)
+	var target_ring := 0.82 if (on or holding or hunch_cue) else (0.45 if swinging else 0.0)
 	var ret_changed := absf(_reticle.gap - target_gap) > 0.05 \
 		or absf(_reticle.ring_alpha - target_ring) > 0.01 \
 		or _reticle.color != ret_col or _reticle.diamond != (on and is_air)
@@ -1287,14 +1591,28 @@ func update(dt: float, player: Node, projectiles: Node, hide_banner := false) ->
 	_atk_pill.modulate.a = move_toward(_atk_pill.modulate.a, target_atk_a, dt / 0.12)
 	atk_name.modulate.a = 1.0 if _atk_pill.modulate.a > 0.01 else 0.0
 
-	# 7. Wizard Float Energy Bar + float_label
+	# 7. Wizard Float Energy Bar + Captain Arc Pistol Charge Bar
 	var show_float: bool = (not hide_banner) and player.fighter == "wizard" and not pb.grounded \
 		and (pb.floating or pb.float_left < Tune.FLOAT_TIME)
-	# 7b. Kit status line for the newer fighters, plus SPIDER-GUY's HUNCH tell
+	var show_charge: bool = (not hide_banner) and charging_arc
+	if show_charge:
+		var charge_frac := clampf(float(aim.get("held", 0.0)) / Kit.CHARGE_FULL, 0.0, 1.0)
+		var cpulse := 0.5 + 0.5 * sin(_clock * 14.0)
+		var is_full := charge_frac >= 0.995
+		_charge_bar.frac = charge_frac
+		_charge_bar.pulse = cpulse
+		_charge_bar.queue_redraw()
+		_charge_val.text = "FULL!" if is_full else ("%d%%" % roundi(charge_frac * 100.0))
+		var ccol := Color("#4cf2ff").lerp(Color("#e8ffff"), cpulse * 0.65) if is_full else Color("#8ee6ff")
+		_charge_label.add_theme_color_override("font_color", ccol)
+		_charge_val.add_theme_color_override("font_color", Color("#ffffff") if is_full else Color("#d4f7ff"))
+		_charge_wrap_style.border_color = Color(ccol.r, ccol.g, ccol.b, 0.88 if is_full else 0.68)
+		_charge_wrap_style.shadow_color = Color(0.28, 0.90, 1.0, (0.38 + 0.34 * cpulse) if is_full else 0.28)
+	_charge_wrap.modulate.a = move_toward(_charge_wrap.modulate.a, 0.98 if show_charge else 0.0, dt / (0.06 if show_charge else 0.12))
+
+	# 7b. Glassmorphic Kit Status Pill + SPIDER-GUY's pulsing HUNCH sixth-sense badge
 	var strong := false
-	# The Bender: RIME ▮▮▯ while a dart chain is going, and which recoveries are left in the air.
-	# Anyone: ROOTED (a Bender's root) with how to break it.
-	var parts: Array = []
+	var parts: PackedStringArray = PackedStringArray()
 	if pb.root_t > 0.0:
 		parts.append("ROOTED · jump to break")
 		strong = true
@@ -1307,21 +1625,13 @@ func update(dt: float, player: Node, projectiles: Node, hide_banner := false) ->
 			strong = true
 		if not pb.grounded:
 			parts.append("ZIP %s  SWING %s  CLING %s" % ["○" if pb.used_up else "●", "○" if pb.used_side else "●",
-				"●".repeat(Kit.CLING_MAX - pb.clings) + "○".repeat(pb.clings)])
+				"●".repeat(maxi(0, Kit.CLING_MAX - pb.clings)) + "○".repeat(maxi(0, pb.clings))])
 		if pb.hunch_cd > 0.0:
 			parts.append("HUNCH %.0fs" % ceilf(pb.hunch_cd))
-	# HUNCH tell: a small teal "! !" just above the crosshair while a hit is about to land (never covers the view)
-	var cue: bool = player.fighter == "spiderguy" and pb.hunch_t > 0.0
-	hunch_label.modulate.a = move_toward(hunch_label.modulate.a, 1.0 if cue else 0.0, dt / (0.04 if cue else 0.2))
 	if player.fighter == "captain":
-		if on and aim.kind == "special" and aim.dir == "neutral":   # ARC PISTOL: the charge builds while you hold
-			var c := clampf(aim.get("held", 0.0) / Kit.CHARGE_FULL, 0.0, 1.0)
-			var k := roundi(c * 6.0)
-			parts.append("CHARGE " + "▮".repeat(k) + "▯".repeat(6 - k) + ("  FULL" if c >= 1.0 else ""))
-			strong = strong or c >= 1.0
 		if not pb.grounded:
 			parts.append("HOP %s  DODGE %s" % ["○" if pb.used_up else "●", "○" if pb.used_side else "●"])
-	if player.fighter == "cube":                  # CUBE GUY: blocks out (and the placement cooldown), burrowing, air tools
+	if player.fighter == "cube":
 		var nb: int = projectiles.block_count(pb)
 		if nb > 0 or pb.cube_cd > 0.0:
 			parts.append("BLOCKS " + "■".repeat(nb) + "□".repeat(maxi(0, Kit.CUBE_MAX - nb)) \
@@ -1334,14 +1644,42 @@ func update(dt: float, player: Node, projectiles: Node, hide_banner := false) ->
 				"○" if pb.slab_air else "●"])
 	if player.fighter == "bender":
 		if pb.ramp > 0:
-			parts.append("RIME " + "▮".repeat(pb.ramp) + "▯".repeat(Kit.RAMP_MAX - pb.ramp))
+			parts.append("RIME " + "▮".repeat(pb.ramp) + "▯".repeat(maxi(0, Kit.RAMP_MAX - pb.ramp)))
 		if not pb.grounded:
 			parts.append("HOP %s  DASH %s" % ["○" if pb.used_up else "●", "○" if pb.used_side else "●"])
+
+	# Tuck Kit Pill neatly beneath Move Pill when neither Float nor Arc Charge bar is visible
+	var has_mid_bar: bool = _float_wrap.modulate.a > 0.02 or _charge_wrap.modulate.a > 0.02
+	var kit_top := (106.0 if _small else 134.0) if has_mid_bar else (80.0 if _small else 104.0)
+	_kit_center.offset_top = kit_top
+	_kit_center.offset_bottom = kit_top + (26.0 if _small else 30.0)
+
 	var show_kit := not parts.is_empty() and not hide_banner
 	if show_kit:
-		kit_label.text = "   ".join(parts)
-		kit_label.add_theme_color_override("font_color", Color("#ffd27a") if strong else ICE)
-	kit_label.modulate.a = move_toward(kit_label.modulate.a, (0.95 if strong else 0.7) if show_kit else 0.0, dt / 0.15)
+		kit_label.text = "   ·   ".join(parts)
+		var f_acc := fighter_accent(player.fighter)
+		if strong:
+			kit_label.add_theme_color_override("font_color", Color("#ffd67a"))
+			_kit_pill_style.border_color = Color(1.0, 0.80, 0.38, 0.82)
+			_kit_pill_style.bg_color = Color(0.10, 0.07, 0.04, 0.86)
+		else:
+			kit_label.add_theme_color_override("font_color", ICE)
+			_kit_pill_style.border_color = Color(f_acc.r, f_acc.g, f_acc.b, 0.56)
+			_kit_pill_style.bg_color = Color(0.04, 0.06, 0.12, 0.84)
+	_kit_pill.modulate.a = move_toward(_kit_pill.modulate.a, (0.96 if strong else 0.86) if show_kit else 0.0, dt / 0.14)
+	kit_label.modulate.a = 1.0 if _kit_pill.modulate.a > 0.01 else 0.0
+
+	# SPIDER-GUY pulsing sixth-sense HUNCH warning badge above reticle
+	_hunch_pill.modulate.a = move_toward(_hunch_pill.modulate.a, 1.0 if hunch_cue else 0.0, dt / (0.04 if hunch_cue else 0.18))
+	hunch_label.modulate.a = 1.0 if _hunch_pill.modulate.a > 0.01 else 0.0
+	if _hunch_pill.modulate.a > 0.01:
+		var hpulse := 0.5 + 0.5 * sin(_clock * 20.0)
+		_hunch_pill.pivot_offset = _hunch_pill.size * 0.5
+		_hunch_pill.scale = Vector2.ONE * (1.0 + 0.07 * hpulse)
+		var hcol := Color("#3cf2e0").lerp(Color("#e0fffa"), hpulse * 0.7)
+		_hunch_pill_style.border_color = hcol
+		_hunch_pill_style.shadow_color = Color(0.24, 0.95, 0.88, 0.35 + 0.45 * hpulse)
+		hunch_label.add_theme_color_override("font_color", hcol)
 
 	if show_float:
 		var pct := clampf(pb.float_left / Tune.FLOAT_TIME, 0.0, 1.0)
@@ -1365,6 +1703,73 @@ func update(dt: float, player: Node, projectiles: Node, hide_banner := false) ->
 			_update_tracker_impl(active_cam, opp_body.pos, opp_body.damage, (not hide_banner) and opp_body.stocks > 0)
 		else:
 			_tracker.visible = false
+
+
+func _apply_fighter_theme(fighter: String, in_danger: bool) -> void:
+	var acc := fighter_accent(fighter)
+	_fighter_badge.add_theme_color_override("font_color", acc.lerp(WHITE, 0.22))
+	_pip_active_style.bg_color = acc
+	_pip_active_style.border_color = acc.lerp(WHITE, 0.65)
+	_pip_active_style.shadow_color = Color(acc.r, acc.g, acc.b, 0.55)
+	if in_danger:
+		_set_player_accent(CRIMSON)
+	else:
+		_set_player_accent(acc)
+		_player_card_style.border_color = GLASS_BORDER.lerp(Color(acc.r, acc.g, acc.b, 0.72), 0.45)
+
+
+func _update_status_chips(pb: Body) -> void:
+	var active: Array[String] = []
+	if pb.held_t > 0.0:
+		active.append("held")
+	if pb.root_t > 0.0:
+		active.append("rooted")
+	if pb.web_t > 0.0:
+		active.append("webbed")
+	if pb.scorch_t > 0.0:
+		active.append("scorched")
+	if pb.iced_t > 0.0:
+		active.append("iced")
+	if pb.brace_t > 0.0:
+		active.append("brace")
+	if pb.invuln > 0.0:
+		active.append("invuln")
+	if pb.damage >= 100.0:
+		active.append("danger")
+
+	var shown_count := mini(active.size(), _status_chips.size())
+	var key := ""
+	for i in shown_count:
+		key += active[i] + ","
+	if key != _last_status_key:
+		_last_status_key = key
+		if shown_count > 0:
+			var top_spec: Array = STATUS_SPECS[active[0]]
+			var top_col: Color = top_spec[1]
+			_status_badge.text = String(top_spec[0])
+			_status_badge.add_theme_color_override("font_color", top_col)
+		else:
+			_status_badge.text = ""
+		for i in _status_chips.size():
+			var chip: PanelContainer = _status_chips[i]
+			if i < shown_count:
+				var skey: String = active[i]
+				var spec: Array = STATUS_SPECS[skey]
+				var fg: Color = spec[1]
+				var slbl: Label = _status_chip_labels[i]
+				chip.visible = true
+				chip.modulate.a = 1.0
+				chip.add_theme_stylebox_override("panel", _status_chip_styles[skey])
+				slbl.text = String(spec[0])
+				slbl.add_theme_color_override("font_color", fg)
+			else:
+				chip.visible = false
+
+	# Subtle urgency pulse on DANGER or HELD! status chips
+	for i in shown_count:
+		var skey: String = active[i]
+		if skey == "danger" or skey == "held":
+			_status_chips[i].modulate.a = 0.78 + 0.22 * sin(_clock * 10.0)
 
 
 func _set_rec_pip(key: String, ready: bool, on_color: Color) -> void:

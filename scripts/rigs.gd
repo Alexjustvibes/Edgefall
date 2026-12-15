@@ -16,150 +16,589 @@ static func build(fighter: String, cam: Node3D) -> Dictionary:
 	return build_wizard(cam) if fighter == "wizard" else build_hammer(cam)
 
 
-## CUBE GUY: chunky square mustard sleeves and stone-grey block fists, all plain boxes. The right fist holds the
-## CHIPPER, a stubby one-sided stone wedge on a short handle, whose edge glows on swings and builds.
+## Shared stylized voxel-craft beveled mustard sleeve, dark stitched cuff with bronze rivets,
+## and chiseled basalt stone block fist with corner chamfers & geometric knuckle rune channels.
+## `side`: -1.0 for left fist, +1.0 for right fist.
+static func _build_cube_arm(parent: Node3D, side: float, sleeve: Material, sleeve_bevel: Material,
+		cuff_dark: Material, stitch: Material, bronze: Material, basalt: Material,
+		basalt_dark: Material, rune_mat: Material, pip_mat: Material) -> void:
+	var sx_off := -side * 0.010
+	# Beveled chunky mustard voxel sleeve (3 intersecting slabs for crisp corner chamfers)
+	_mesh(parent, _box(0.114, 0.114, 0.252), sleeve_bevel, Vector3(sx_off, -0.020, 0.082))
+	_mesh(parent, _box(0.128, 0.092, 0.246), sleeve, Vector3(sx_off, -0.020, 0.082))
+	_mesh(parent, _box(0.092, 0.128, 0.246), sleeve, Vector3(sx_off, -0.020, 0.082))
+	# Recessed upper-sleeve vertical stitched seam panel
+	_mesh(parent, _box(0.012, 0.008, 0.210), stitch, Vector3(sx_off, 0.045, 0.092))
+	# Stepped dark stitched cuff band
+	_mesh(parent, _box(0.122, 0.122, 0.036), cuff_dark, Vector3(sx_off, -0.018, -0.036))
+	_mesh(parent, _box(0.136, 0.098, 0.032), cuff_dark, Vector3(sx_off, -0.018, -0.036))
+	_mesh(parent, _box(0.098, 0.136, 0.032), cuff_dark, Vector3(sx_off, -0.018, -0.036))
+	# Stitched cuff seam dashes along top & outer cuff faces
+	for i in 4:
+		var dx := -0.036 + float(i) * 0.024
+		_mesh(parent, _box(0.012, 0.006, 0.006), stitch, Vector3(sx_off + dx, 0.051, -0.024))
+		_mesh(parent, _box(0.012, 0.006, 0.006), stitch, Vector3(sx_off + dx, 0.051, -0.048))
+	# 4 bronze cuff rivets at the chamfered corners
+	for rx: float in [-1.0, 1.0]:
+		for ry: float in [-1.0, 1.0]:
+			_mesh(parent, _box(0.016, 0.016, 0.016), bronze,
+				Vector3(sx_off + rx * 0.058, -0.018 + ry * 0.058, -0.036), Vector3(0, 0, PI / 4.0))
+	# Recessed dark basalt wrist joint block
+	_mesh(parent, _box(0.086, 0.086, 0.038), basalt_dark, Vector3(0.0, -0.008, -0.056))
+	# Chiseled basalt stone block fist with beveled corner chamfers
+	var fc := Vector3(0.0, -0.002, -0.106)
+	_mesh(parent, _box(0.106, 0.106, 0.114), basalt_dark, fc)
+	_mesh(parent, _box(0.118, 0.084, 0.092), basalt, fc)
+	_mesh(parent, _box(0.084, 0.118, 0.092), basalt, fc)
+	_mesh(parent, _box(0.084, 0.084, 0.122), basalt, fc)
+	# Chiseled knuckle divider grooves on front/top of fist
+	for k in 3:
+		var kx := -0.022 + float(k) * 0.022
+		_mesh(parent, _box(0.005, 0.056, 0.008), basalt_dark, Vector3(kx, 0.002, -0.165))
+		_mesh(parent, _box(0.005, 0.008, 0.038), basalt_dark, Vector3(kx, 0.057, -0.136))
+	# Blocky chamfered stone thumb tucked on the inner side
+	_mesh(parent, _box(0.030, 0.042, 0.056), basalt_dark, Vector3(-side * 0.056, -0.006, -0.100))
+	_mesh(parent, _box(0.034, 0.032, 0.046), basalt, Vector3(-side * 0.057, -0.006, -0.100))
+	# Glowing golden geometric knuckle rune channels (front face + dorsal rune circuit)
+	_mesh(parent, _box(0.076, 0.010, 0.008), rune_mat, Vector3(0.0, 0.020, -0.166))
+	_mesh(parent, _box(0.076, 0.010, 0.008), rune_mat, Vector3(0.0, -0.020, -0.166))
+	for rx: float in [-1.0, 1.0]:
+		_mesh(parent, _box(0.010, 0.050, 0.008), rune_mat, Vector3(rx * 0.034, 0.0, -0.166))
+	_mesh(parent, _box(0.024, 0.024, 0.010), rune_mat, Vector3(0.0, 0.0, -0.167), Vector3(0, 0, PI / 4.0))
+	# Dorsal back-of-fist geometric rune frame
+	_mesh(parent, _box(0.064, 0.008, 0.010), rune_mat, Vector3(0.0, 0.057, -0.088))
+	_mesh(parent, _box(0.064, 0.008, 0.010), rune_mat, Vector3(0.0, 0.057, -0.128))
+	for rx: float in [-1.0, 1.0]:
+		_mesh(parent, _box(0.010, 0.008, 0.046), rune_mat, Vector3(rx * 0.028, 0.057, -0.108))
+	if pip_mat != null:
+		_mesh(parent, _box(0.016, 0.010, 0.016), pip_mat, Vector3(0.0, 0.058, -0.108), Vector3(0, PI / 4.0, 0))
+
+
+## CUBE GUY: stylized voxel-craft beveled mustard sleeves with stitched cuffs & bronze rivets,
+## chiseled basalt stone block fists with glowing golden geometric knuckle rune channels,
+## and a multi-part Forged Mason's Chipper with obsidian inlays and molten gold cutting edge.
 static func build_cube(cam: Node3D) -> Dictionary:
 	var root := Node3D.new()
 	cam.add_child(root)
-	var sleeve := _mat(Fighters.CUBE_MUSTARD, 0.9)
-	var fist := _mat(Fighters.CUBE_STONE, 0.95)
-	var cuff := _mat(Fighters.CUBE_MUSTARD, 0.9)
-	cuff.albedo_color = Color(Fighters.CUBE_MUSTARD).darkened(0.3)
+	var sleeve := _mat(Fighters.CUBE_MUSTARD, 0.86, 0.0)
+	var sleeve_bevel := _mat(Fighters.CUBE_MUSTARD, 0.90, 0.0)
+	sleeve_bevel.albedo_color = Color(Fighters.CUBE_MUSTARD).darkened(0.16)
+	var cuff_dark := _mat(Fighters.CUBE_MUSTARD, 0.92, 0.0)
+	cuff_dark.albedo_color = Color(Fighters.CUBE_MUSTARD).darkened(0.42)
+	var stitch := _mat("#36230d", 0.95, 0.0)
+	var bronze := _mat("#b47c38", 0.30, 0.86)
+	var gold := _mat("#e6b647", 0.24, 0.90)
+	var basalt := _mat(Fighters.CUBE_STONE, 0.82, 0.08)
+	var basalt_dark := _mat("#5a6470", 0.88, 0.10)
+	var obsidian := _mat("#1b1f29", 0.26, 0.36)
+	var timber := _mat("#734b2a", 0.78, 0.0)
+	var wrap_leather := _mat("#3c2416", 0.88, 0.0)
+	var glow := _glow_mat("#ffd16c", 0.22, 0.42, 2.5)
+	var edge := _glow_mat("#ffd27a", 0.16, 0.35, 2.8)
+	var molten_pip := _emissive_mat("#ffbe50", "#e67312", 1.15, 0.22, 0.2)
 
-	var pivot := Node3D.new()                                   # left: the punching fist
+	# --- left hand: punching chiseled basalt block fist with golden rune channels ---
+	var pivot := Node3D.new()
 	pivot.position = Vector3(-0.24, -0.27, -0.3)
 	root.add_child(pivot)
-	_mesh(pivot, _box(0.12, 0.12, 0.26), sleeve, Vector3(0.01, -0.02, 0.08))      # square sleeve
-	_mesh(pivot, _box(0.125, 0.03, 0.03), cuff, Vector3(0.01, 0.035, -0.04))       # cuff line
-	_mesh(pivot, _box(0.11, 0.11, 0.12), fist, Vector3(0, 0, -0.1))               # block fist
-	var glow := _glow_mat(Fighters.CUBE_STONE, 0.9, 0.0)           # the knuckle face lights up on swings
-	_mesh(pivot, _box(0.112, 0.06, 0.006), glow, Vector3(0, 0.0, -0.163))
+	_build_cube_arm(pivot, -1.0, sleeve, sleeve_bevel, cuff_dark, stitch, bronze, basalt, basalt_dark, glow, molten_pip)
 
-	var tool := Node3D.new()                                    # right: the CHIPPER
+	# --- right hand: Forged Mason's Chipper ---
+	var tool := Node3D.new()
 	tool.position = Vector3(0.23, -0.28, -0.3)
 	root.add_child(tool)
-	_mesh(tool, _box(0.12, 0.12, 0.26), sleeve, Vector3(-0.01, -0.02, 0.08))
-	_mesh(tool, _box(0.125, 0.03, 0.03), cuff, Vector3(-0.01, 0.035, -0.04))
-	_mesh(tool, _box(0.11, 0.11, 0.12), fist, Vector3(0, 0, -0.1))
-	_mesh(tool, _box(0.035, 0.22, 0.035), _mat("#8a6a4a", 0.9), Vector3(0, 0.1, -0.1))   # short handle
-	_mesh(tool, _box(0.05, 0.08, 0.16), _mat("#6b7480", 0.7, 0.2), Vector3(0, 0.22, -0.16))   # the stone wedge
-	var edge := _glow_mat("#ffd27a", 0.3, 0.0)                    # its cutting edge: glows on specials
-	_mesh(tool, _box(0.052, 0.02, 0.02), edge, Vector3(0, 0.22, -0.245))
+	_build_cube_arm(tool, 1.0, sleeve, sleeve_bevel, cuff_dark, stitch, bronze, basalt, basalt_dark, bronze, null)
+
+	var chipper := Node3D.new()
+	chipper.position = Vector3(0.0, 0.075, -0.105)
+	tool.add_child(chipper)
+	# Wrapped chamfered timber handle & bronze pommel cap
+	_mesh(chipper, _box(0.036, 0.285, 0.036), timber, Vector3(0.0, 0.002, 0.0))
+	_mesh(chipper, _box(0.044, 0.022, 0.044), bronze, Vector3(0.0, -0.146, 0.0))
+	_mesh(chipper, _box(0.032, 0.012, 0.032), gold, Vector3(0.0, -0.160, 0.0))
+	for i in 5:
+		var wy := -0.110 + float(i) * 0.036
+		var tilt := 0.12 if i % 2 == 0 else -0.12
+		_mesh(chipper, _box(0.042, 0.018, 0.042), wrap_leather, Vector3(0.0, wy, 0.0), Vector3(tilt, 0.0, tilt))
+	# Stepped bronze socket collar & 4 protruding collar bolts
+	_mesh(chipper, _box(0.056, 0.046, 0.056), bronze, Vector3(0.0, 0.102, 0.0))
+	_mesh(chipper, _box(0.060, 0.012, 0.060), gold, Vector3(0.0, 0.082, 0.0))
+	for by: float in [-1.0, 1.0]:
+		_mesh(chipper, _box(0.068, 0.012, 0.014), bronze, Vector3(0.0, 0.102 + by * 0.012, 0.0))
+		_mesh(chipper, _box(0.014, 0.012, 0.068), bronze, Vector3(0.0, 0.102 + by * 0.012, 0.0))
+	# Layered chiseled basalt-and-obsidian wedge head
+	var head := Node3D.new()
+	head.position = Vector3(0.0, 0.155, -0.020)
+	chipper.add_child(head)
+	# Heavy rear counterweight poll
+	_mesh(head, _box(0.064, 0.074, 0.052), basalt_dark, Vector3(0.0, 0.0, 0.042))
+	_mesh(head, _box(0.070, 0.056, 0.036), basalt, Vector3(0.0, 0.0, 0.044))
+	_mesh(head, _box(0.048, 0.048, 0.014), bronze, Vector3(0.0, 0.0, 0.069))
+	# Main stepped chiseled basalt wedge housing
+	_mesh(head, _box(0.060, 0.084, 0.100), basalt_dark, Vector3(0.0, 0.0, -0.025))
+	_mesh(head, _box(0.066, 0.062, 0.088), basalt, Vector3(0.0, 0.0, -0.025))
+	# Glossy inlaid obsidian flank armor & stepped forward taper
+	_mesh(head, _box(0.070, 0.038, 0.076), obsidian, Vector3(0.0, 0.0, -0.030))
+	_mesh(head, _box(0.054, 0.060, 0.052), obsidian, Vector3(0.0, 0.0, -0.088))
+	_mesh(head, _box(0.050, 0.038, 0.038), basalt_dark, Vector3(0.0, 0.0, -0.118))
+	# Bronze dorsal & ventral spine clamp brackets
+	for sy: float in [-1.0, 1.0]:
+		_mesh(head, _box(0.044, 0.014, 0.098), bronze, Vector3(0.0, sy * 0.042, -0.012))
+	# Molten gold cutting edge & geometric flank rune veins (bound to `wand_glow`)
+	_mesh(head, _box(0.054, 0.024, 0.028), edge, Vector3(0.0, 0.0, -0.138))
+	_mesh(head, _box(0.056, 0.012, 0.022), edge, Vector3(0.0, 0.0, -0.154))
+	_mesh(head, _box(0.058, 0.006, 0.014), molten_pip, Vector3(0.0, 0.0, -0.160))
+	for sx: float in [-1.0, 1.0]:
+		_mesh(head, _box(0.006, 0.012, 0.090), edge, Vector3(sx * 0.035, 0.0, -0.065))
+		_mesh(head, _box(0.008, 0.024, 0.024), edge, Vector3(sx * 0.036, 0.0, -0.030), Vector3(PI / 4.0, 0.0, 0.0))
+	# Subtle warm molten OmniLight3D on the chipper cutting edge
+	_light(head, Vector3(0.0, 0.0, -0.165), "#ffbe5c", 0.28, 1.05)
+
 	return {"root": root, "pivot": pivot, "base_z": -0.3, "glow": glow,
 		"wand_pivot": tool, "wand_base_z": -0.3, "wand_glow": edge, "dagger": null, "tome": null}
 
 
-## SPIDER-GUY: charcoal sleeves, teal gloves with dark knuckle plates. The right wrist carries a compact silk
-## spinner (a small drum with a teal nozzle that glows on specials). Simple original shapes only.
+## Shared Spider-Guy sleek charcoal stealth-tech ribbed sleeve, glowing electric-teal bio-circuitry seams,
+## sculpted teal glove, segmented dark carbon knuckle armor plates & articulated fingers.
+## `side`: -1.0 for left hand, +1.0 for right hand.
+static func _build_spider_arm(parent: Node3D, side: float, curled: bool, suit: Material,
+		suit_rib: Material, carbon: Material, metal: Material, glove: Material,
+		glove_dark: Material, seam_mat: Material) -> void:
+	var rot_z := Vector3(-PI / 2.0, 0.0, 0.0)
+	var sx_off := -side * 0.018
+	# Tapered charcoal stealth-tech forearm sleeve
+	_mesh(parent, _cyl(0.041, 0.056, 0.255, 12), suit, Vector3(sx_off, -0.020, 0.095), rot_z)
+	# 6 precision ribbed stealth armor rings along the sleeve
+	for i in 6:
+		var t := float(i) / 5.0
+		var r := lerpf(0.0435, 0.0565, t)
+		var z := lerpf(0.002, 0.185, t)
+		_mesh(parent, _cyl(r, r + 0.001, 0.014, 12), suit_rib, Vector3(sx_off * lerpf(0.6, 1.1, t), -0.020, z), rot_z)
+	# Dorsal carbon forearm spine & glowing electric-teal bio-circuitry seams
+	_mesh(parent, _box(0.026, 0.011, 0.185), carbon, Vector3(sx_off * 0.85, 0.026, 0.092))
+	for sx: float in [-1.0, 1.0]:
+		_mesh(parent, _box(0.005, 0.005, 0.195), seam_mat, Vector3(sx_off * 0.85 + sx * 0.017, 0.028, 0.088))
+	_mesh(parent, _box(0.018, 0.006, 0.018), seam_mat, Vector3(sx_off * 0.65, 0.032, 0.008), Vector3(0, PI / 4.0, 0))
+	# Molded carbon wrist cuff collar with glowing telemetry ring
+	_mesh(parent, _cyl(0.044, 0.045, 0.030, 12), carbon, Vector3(sx_off * 0.35, -0.012, -0.024), rot_z)
+	_mesh(parent, _cyl(0.0455, 0.0455, 0.006, 12), seam_mat, Vector3(sx_off * 0.35, -0.012, -0.036), rot_z)
+	# Sculpted teal glove palm & grip-padded underside
+	_mesh(parent, _box(0.082, 0.034, 0.096), glove, Vector3(0.0, -0.002, -0.082))
+	_mesh(parent, _box(0.076, 0.012, 0.082), glove_dark, Vector3(0.0, -0.016, -0.082))
+	_mesh(parent, _sphere(0.022, 8, 6), glove, Vector3(-side * 0.032, -0.004, -0.080), Vector3.ZERO, Vector3(0.9, 0.7, 1.3))
+	# Dorsal carbon hand carapace with inlaid bio-circuit chevron
+	_mesh(parent, _box(0.072, 0.011, 0.056), carbon, Vector3(0.0, 0.018, -0.082))
+	_mesh(parent, _box(0.006, 0.005, 0.044), seam_mat, Vector3(0.0, 0.024, -0.084))
+	for sx: float in [-1.0, 1.0]:
+		_mesh(parent, _box(0.024, 0.005, 0.006), seam_mat,
+			Vector3(sx * 0.014, 0.024, -0.094), Vector3(0.0, sx * 0.55, 0.0))
+	# 4 segmented dark carbon knuckle armor plates with metallic hinge pins
+	for i in 4:
+		var kx := (-0.029 + float(i) * 0.0193) * (-side)
+		_mesh(parent, _box(0.016, 0.014, 0.024), carbon, Vector3(kx, 0.018, -0.124), Vector3(0.22, 0.0, 0.0))
+		_mesh(parent, _box(0.012, 0.005, 0.006), metal, Vector3(kx, 0.023, -0.114))
+	# Articulated fingers (athletic poised open/flexed on left, tucked clear of nozzle on right)
+	var lengths: Array[float] = [0.056, 0.064, 0.058, 0.046]
+	for i in 4:
+		var fx := (-0.029 + float(i) * 0.0193) * (-side)
+		var fl := lengths[i]
+		if curled:
+			_mesh(parent, _box(0.016, 0.018, fl * 0.52), glove, Vector3(fx, -0.012, -0.134), Vector3(-0.68, 0.0, 0.0))
+			_mesh(parent, _box(0.014, 0.010, fl * 0.28), carbon, Vector3(fx, -0.006, -0.138), Vector3(-0.68, 0.0, 0.0))
+			_mesh(parent, _box(0.014, 0.016, fl * 0.44), glove_dark, Vector3(fx, -0.032, -0.144), Vector3(-1.38, 0.0, 0.0))
+		else:
+			var splay := (float(i) - 1.5) * 0.06 * side
+			_mesh(parent, _box(0.016, 0.018, fl * 0.50), glove, Vector3(fx, 0.002, -0.140), Vector3(-0.10, splay, 0.0))
+			_mesh(parent, _box(0.014, 0.008, fl * 0.24), carbon, Vector3(fx, 0.011, -0.146), Vector3(-0.10, splay, 0.0))
+			_mesh(parent, _box(0.014, 0.016, fl * 0.42), glove, Vector3(fx - sin(splay) * 0.020, -0.004, -0.168), Vector3(-0.32, splay, 0.0))
+			_mesh(parent, _box(0.012, 0.014, fl * 0.30), glove_dark, Vector3(fx - sin(splay) * 0.034, -0.014, -0.188), Vector3(-0.55, splay, 0.0))
+	# Articulated thumb with carbon knuckle guard
+	if curled:
+		_mesh(parent, _box(0.019, 0.020, 0.040), glove, Vector3(-side * 0.045, -0.014, -0.098), Vector3(-0.35, side * 0.55, 0.0))
+		_mesh(parent, _box(0.016, 0.018, 0.032), glove_dark, Vector3(-side * 0.038, -0.028, -0.122), Vector3(-0.75, side * 0.85, 0.0))
+	else:
+		_mesh(parent, _box(0.020, 0.020, 0.044), glove, Vector3(-side * 0.048, 0.0, -0.094), Vector3(0.05, side * 0.55, 0.0))
+		_mesh(parent, _box(0.016, 0.010, 0.020), carbon, Vector3(-side * 0.052, 0.009, -0.096), Vector3(0.05, side * 0.55, 0.0))
+		_mesh(parent, _box(0.017, 0.017, 0.036), glove_dark, Vector3(-side * 0.064, -0.004, -0.122), Vector3(-0.15, side * 0.35, 0.0))
+
+
+## SPIDER-GUY: sleek charcoal stealth-tech ribbed sleeves with glowing electric-teal bio-circuitry seams,
+## sculpted teal gloves with segmented carbon knuckle armor, and a precision mechanical Silk-Spinner
+## (twin-spool carbon drum, brushed metallic tension brackets, glowing pressurized teal spinneret nozzle).
 static func build_spiderguy(cam: Node3D) -> Dictionary:
 	var root := Node3D.new()
 	cam.add_child(root)
-	var suit := _mat(Fighters.SPG_SUIT, 0.75)
-	var glove := _mat(Fighters.SPG_TEAL, 0.5)
-	var plate := _mat("#1a1d22", 0.4, 0.3)
+	var suit := _mat(Fighters.SPG_SUIT, 0.72, 0.14)
+	var suit_rib := _mat("#1b1f26", 0.52, 0.34)
+	var carbon := _mat("#161920", 0.34, 0.58)
+	var metal := _mat("#7c8b99", 0.26, 0.88)
+	var chrome := _mat("#bccbd8", 0.18, 0.94)
+	var glove := _mat(Fighters.SPG_TEAL, 0.44, 0.12)
+	var glove_dark := _mat("#148a7c", 0.60, 0.08)
+	var silk_spool := _mat("#dffcf6", 0.52, 0.05)
+	var circuit := _emissive_mat("#52f6e2", "#17c8b5", 1.15, 0.22, 0.15)
+	var glow := _glow_mat(Fighters.SPG_TEAL, 0.22, 0.25, 2.6)
+	var nozzle := _glow_mat(Fighters.SPG_TEAL, 0.16, 0.30, 2.8)
 
-	var pivot := Node3D.new()                                   # left hand: throws silk, guards for the kicks
+	# --- left hand: stealth-tech sleeve, bio-circuitry seams & poised silk-throwing glove ---
+	var pivot := Node3D.new()
 	pivot.position = Vector3(-0.24, -0.26, -0.3)
 	root.add_child(pivot)
-	_mesh(pivot, _cyl(0.042, 0.055, 0.24), suit, Vector3(0.02, -0.02, 0.08), Vector3(PI / 2, 0, 0))   # slim sleeve
-	_mesh(pivot, _box(0.085, 0.04, 0.1), glove, Vector3(0, 0, -0.08))
-	_mesh(pivot, _box(0.088, 0.012, 0.04), plate, Vector3(0, 0.024, -0.1))                           # knuckle plate
-	for i in 4:
-		_mesh(pivot, _box(0.017, 0.02, 0.06), glove, Vector3(-0.03 + i * 0.02, 0.0, -0.16))
-	_mesh(pivot, _box(0.02, 0.02, 0.055), glove, Vector3(0.05, 0.0, -0.09), Vector3(0, -0.6, 0))
-	var glow := _glow_mat(Fighters.SPG_TEAL, 0.4, 0.0)          # a thin teal seam that lights on swings
-	_mesh(pivot, _box(0.006, 0.006, 0.2), glow, Vector3(0.04, 0.03, 0.06))
+	_build_spider_arm(pivot, -1.0, false, suit, suit_rib, carbon, metal, glove, glove_dark, glow)
 
-	var spinner := Node3D.new()                                 # right hand: the silk spinner
+	# --- right hand: curled glove + precision mechanical Silk-Spinner ---
+	var spinner := Node3D.new()
 	spinner.position = Vector3(0.23, -0.27, -0.3)
 	root.add_child(spinner)
-	_mesh(spinner, _cyl(0.042, 0.055, 0.24), suit, Vector3(-0.02, -0.02, 0.08), Vector3(PI / 2, 0, 0))
-	_mesh(spinner, _box(0.085, 0.04, 0.1), glove, Vector3(0, 0, -0.08))
-	for i in 4:                                                 # fingers curled back, out of the nozzle's way
-		_mesh(spinner, _box(0.017, 0.022, 0.045), glove, Vector3(-0.03 + i * 0.02, -0.015, -0.13), Vector3(-0.7, 0, 0))
-	_mesh(spinner, _cyl(0.03, 0.03, 0.07, 10), plate, Vector3(0, 0.045, -0.02), Vector3(0, 0, PI / 2))   # the drum
-	var nozzle := _glow_mat(Fighters.SPG_TEAL, 0.2, 0.0)
-	_mesh(spinner, _cyl(0.008, 0.014, 0.05, 8), nozzle, Vector3(0, 0.045, -0.07), Vector3(PI / 2, 0, 0))
+	_build_spider_arm(spinner, 1.0, true, suit, suit_rib, carbon, metal, glove, glove_dark, circuit)
+
+	var mech := Node3D.new()
+	mech.position = Vector3(0.0, 0.032, -0.020)
+	spinner.add_child(mech)
+	var rot_x := Vector3(0.0, 0.0, PI / 2.0)
+	var rot_z := Vector3(-PI / 2.0, 0.0, 0.0)
+	# Carbon wrist-mount saddle & clamping straps
+	_mesh(mech, _box(0.076, 0.015, 0.106), carbon, Vector3(0.0, 0.0, 0.0))
+	for sz: float in [-0.032, 0.032]:
+		_mesh(mech, _box(0.084, 0.012, 0.014), metal, Vector3(0.0, -0.004, sz))
+	# Ribbed twin-spool carbon drum with wound luminous silk cores & chrome axles
+	for sx: float in [-1.0, 1.0]:
+		var cx := sx * 0.025
+		_mesh(mech, _cyl(0.017, 0.017, 0.022, 12), silk_spool, Vector3(cx, 0.022, 0.006), rot_x)
+		for foff: float in [-0.012, 0.012]:
+			_mesh(mech, _cyl(0.025, 0.025, 0.006, 12), carbon, Vector3(cx + foff, 0.022, 0.006), rot_x)
+		_mesh(mech, _cyl(0.021, 0.021, 0.004, 12), suit_rib, Vector3(cx, 0.022, 0.006), rot_x)
+		_mesh(mech, _cyl(0.008, 0.008, 0.034, 8), chrome, Vector3(cx, 0.022, 0.006), rot_x)
+	# Central manifold housing & pressurized teal gauge window
+	_mesh(mech, _box(0.024, 0.032, 0.062), carbon, Vector3(0.0, 0.020, -0.010))
+	_mesh(mech, _box(0.014, 0.008, 0.040), nozzle, Vector3(0.0, 0.037, -0.010))
+	# Brushed metallic tension brackets, cross-brace & guide pulleys
+	for sx: float in [-1.0, 1.0]:
+		_mesh(mech, _box(0.007, 0.012, 0.076), metal, Vector3(sx * 0.038, 0.022, -0.022))
+		_mesh(mech, _box(0.006, 0.010, 0.042), metal, Vector3(sx * 0.024, 0.020, -0.056), Vector3(0.0, -sx * 0.42, 0.0))
+		_mesh(mech, _cyl(0.0065, 0.0065, 0.009, 8), chrome, Vector3(sx * 0.034, 0.022, -0.052), rot_x)
+	_mesh(mech, _box(0.078, 0.008, 0.010), metal, Vector3(0.0, 0.034, -0.042))
+	# Pressurized teal spinneret nozzle assembly (bound to `wand_glow`)
+	_mesh(mech, _cyl(0.017, 0.020, 0.024, 10), metal, Vector3(0.0, 0.020, -0.052), rot_z)
+	_mesh(mech, _cyl(0.014, 0.016, 0.026, 10), carbon, Vector3(0.0, 0.020, -0.072), rot_z)
+	_mesh(mech, _cyl(0.010, 0.013, 0.036, 10), nozzle, Vector3(0.0, 0.020, -0.090), rot_z)
+	_mesh(mech, _cyl(0.007, 0.010, 0.022, 10), nozzle, Vector3(0.0, 0.020, -0.114), rot_z)
+	_mesh(mech, _torus(0.011, 0.014, 12, 6), chrome, Vector3(0.0, 0.020, -0.088), rot_z)
+	for sx: float in [-1.0, 1.0]:
+		_mesh(mech, _box(0.005, 0.006, 0.034), metal, Vector3(sx * 0.016, 0.020, -0.084))
+	# Subtle electric-teal OmniLight3D at the spinneret tip
+	_light(mech, Vector3(0.0, 0.024, -0.122), "#34f0da", 0.24, 1.05)
+
 	return {"root": root, "pivot": pivot, "base_z": -0.3, "glow": glow,
 		"wand_pivot": spinner, "wand_base_z": -0.3, "wand_glow": nozzle, "dagger": null, "tome": null}
 
 
-## MASTER CAPTAIN GUY: slate grey armored gauntlets with white trim. The left hand holds a compact carbine
-## (boxy receiver, short barrel, a stock), whose muzzle glows orange on swings; the right holds the ARC PISTOL,
-## whose emitter glows. Simple original shapes only.
+## Shared Master Captain Guy heavy futuristic slate-ceramic & white-trimmed armored gauntlet
+## with beveled vambrace plates, forearm status vents & glowing amber visor-accent pips.
+## `side`: -1.0 for left arm, +1.0 for right arm.
+static func _build_captain_gauntlet(parent: Node3D, side: float, armor: Material, armor_dark: Material,
+		trim: Material, gun_mid: Material, amber_pip: Material) -> void:
+	var rot_z := Vector3(-PI / 2.0, 0.0, 0.0)
+	var sx_off := -side * 0.018
+	# Armored dark under-sleeve & mechanical wrist ring
+	_mesh(parent, _cyl(0.052, 0.064, 0.250, 12), armor_dark, Vector3(sx_off, -0.030, 0.095), rot_z)
+	_mesh(parent, _cyl(0.056, 0.056, 0.024, 10), gun_mid, Vector3(sx_off * 0.4, -0.016, -0.028), rot_z)
+	# Heavy beveled slate-ceramic forearm vambrace plates
+	_mesh(parent, _box(0.094, 0.030, 0.196), armor, Vector3(sx_off, 0.020, 0.092))
+	for sx: float in [-1.0, 1.0]:
+		_mesh(parent, _box(0.032, 0.056, 0.188), armor,
+			Vector3(sx_off + sx * 0.054, -0.008, 0.092), Vector3(0.0, 0.0, -sx * 0.36))
+	# Crisp white-ceramic dorsal trim stripe & front cuff collar trim
+	_mesh(parent, _box(0.032, 0.009, 0.172), trim, Vector3(sx_off, 0.038, 0.094))
+	_mesh(parent, _box(0.106, 0.014, 0.026), trim, Vector3(sx_off * 0.7, 0.030, -0.002))
+	# Forearm status vents & amber visor-accent pips on outer flank
+	for i in 3:
+		var vz := 0.028 + float(i) * 0.034
+		_mesh(parent, _box(0.012, 0.014, 0.018), armor_dark, Vector3(sx_off + side * 0.066, 0.006, vz), Vector3(0.35, 0.0, 0.0))
+	_mesh(parent, _box(0.014, 0.008, 0.036), armor_dark, Vector3(sx_off + side * 0.044, 0.036, 0.036))
+	for i in 2:
+		_mesh(parent, _box(0.008, 0.006, 0.010), amber_pip, Vector3(sx_off + side * 0.044, 0.040, 0.027 + float(i) * 0.018))
+	# Heavy beveled ceramic gauntlet hand & articulated armored fingers
+	_mesh(parent, _box(0.094, 0.044, 0.102), armor_dark, Vector3(0.0, -0.002, -0.072))
+	_mesh(parent, _box(0.088, 0.018, 0.074), armor, Vector3(0.0, 0.022, -0.074))
+	_mesh(parent, _box(0.048, 0.007, 0.042), trim, Vector3(0.0, 0.032, -0.070))
+	_mesh(parent, _box(0.014, 0.007, 0.008), amber_pip, Vector3(0.0, 0.033, -0.098))
+	_mesh(parent, _box(0.094, 0.018, 0.026), gun_mid, Vector3(0.0, 0.014, -0.118))
+	for i in 4:
+		var fx := (-0.030 + float(i) * 0.020) * (-side)
+		_mesh(parent, _box(0.017, 0.022, 0.038), armor, Vector3(fx, 0.016, -0.130), Vector3(0.55, 0.0, 0.0))
+		_mesh(parent, _box(0.015, 0.018, 0.030), armor_dark, Vector3(fx, 0.018, -0.146), Vector3(1.25, 0.0, 0.0))
+	_mesh(parent, _box(0.024, 0.024, 0.046), armor, Vector3(-side * 0.048, 0.012, -0.088), Vector3(0.18, side * 0.48, 0.0))
+
+
+## MASTER CAPTAIN GUY: heavy futuristic slate-ceramic & white-trimmed armored gauntlets with forearm
+## status vents & amber visor pips; Tactical Burst Carbine (left) with holographic optic & slotted muzzle
+## brake, and sleek split-rail Arc Pistol (right) with glowing cyan capacitor cells & emitter.
 static func build_captain(cam: Node3D) -> Dictionary:
 	var root := Node3D.new()
 	cam.add_child(root)
-	var armor := _mat(Fighters.CAP_ARMOR, 0.55, 0.35)
-	var trim := _mat(Fighters.CAP_TRIM, 0.5)
-	var gun := _mat("#2b2f35", 0.6, 0.4)
+	var armor := _mat(Fighters.CAP_ARMOR, 0.38, 0.42)
+	var armor_dark := _mat("#2b3139", 0.48, 0.54)
+	var trim := _mat(Fighters.CAP_TRIM, 0.34, 0.14)
+	var gun_dark := _mat("#22262d", 0.40, 0.74)
+	var gun_mid := _mat("#444d58", 0.30, 0.84)
+	var steel := _mat("#8f9ba9", 0.22, 0.92)
+	var amber_pip := _emissive_mat(Fighters.CAP_VISOR, "#ff6a00", 1.5, 0.18, 0.1)
+	var cyan_cell := _emissive_mat("#9ce5ff", "#2ebfff", 1.45, 0.16, 0.1)
+	var glow := _glow_mat(Fighters.CAP_VISOR, 0.20, 0.25, 2.8)
+	var emitter := _glow_mat("#7fd4ff", 0.16, 0.22, 2.8)
+	var rot_z := Vector3(-PI / 2.0, 0.0, 0.0)
 
-	var pivot := Node3D.new()                                   # left hand: the carbine
+	# --- left hand: armored gauntlet + Tactical Burst Carbine ---
+	var pivot := Node3D.new()
 	pivot.position = Vector3(-0.2, -0.27, -0.32)
 	root.add_child(pivot)
-	_mesh(pivot, _cyl(0.058, 0.07, 0.24), armor, Vector3(0.02, -0.03, 0.09), Vector3(PI / 2, 0, 0))   # armored forearm
-	_mesh(pivot, _box(0.13, 0.012, 0.16), trim, Vector3(0.02, 0.035, 0.09))                         # white stripe
-	_mesh(pivot, _box(0.1, 0.05, 0.11), armor, Vector3(0, 0, -0.07))                                # gauntlet
-	_mesh(pivot, _box(0.07, 0.09, 0.34), gun, Vector3(0.05, 0.06, -0.16))                           # receiver
-	_mesh(pivot, _box(0.05, 0.06, 0.14), gun, Vector3(0.05, 0.04, 0.08))                            # stock
-	_mesh(pivot, _cyl(0.014, 0.014, 0.16, 8), gun, Vector3(0.05, 0.08, -0.4), Vector3(PI / 2, 0, 0)) # barrel
-	_mesh(pivot, _box(0.072, 0.012, 0.2), trim, Vector3(0.05, 0.11, -0.16))                         # top rail
-	var glow := _glow_mat(Fighters.CAP_VISOR, 0.3, 0.0)         # the muzzle: orange on swings
-	_mesh(pivot, _cyl(0.018, 0.018, 0.02, 8), glow, Vector3(0.05, 0.08, -0.49), Vector3(PI / 2, 0, 0))
+	_build_captain_gauntlet(pivot, -1.0, armor, armor_dark, trim, gun_mid, amber_pip)
 
-	var pistol := Node3D.new()                                  # right hand: the ARC PISTOL
+	var carbine := Node3D.new()
+	carbine.position = Vector3(0.048, 0.062, -0.155)
+	pivot.add_child(carbine)
+	# Beveled dual-tone receiver (dark chassis + slate-ceramic upper shroud + white flank panels)
+	_mesh(carbine, _box(0.056, 0.048, 0.285), gun_dark, Vector3(0.0, -0.012, 0.0))
+	_mesh(carbine, _box(0.066, 0.044, 0.276), armor, Vector3(0.0, 0.018, -0.004))
+	_mesh(carbine, _box(0.052, 0.016, 0.272), gun_mid, Vector3(0.0, 0.042, -0.004))
+	for sx: float in [-1.0, 1.0]:
+		_mesh(carbine, _box(0.008, 0.022, 0.165), trim, Vector3(sx * 0.034, 0.020, 0.010))
+	# Ejection port & charging handle
+	_mesh(carbine, _box(0.006, 0.014, 0.048), gun_dark, Vector3(0.035, 0.022, -0.042))
+	_mesh(carbine, _box(0.020, 0.009, 0.010), steel, Vector3(-0.040, 0.026, -0.065))
+	# Grip & trigger guard
+	_mesh(carbine, _box(0.034, 0.088, 0.044), armor_dark, Vector3(0.0, -0.058, 0.072), Vector3(0.24, 0.0, 0.0))
+	_mesh(carbine, _box(0.022, 0.007, 0.058), gun_dark, Vector3(0.0, -0.056, 0.030))
+	# Stock, buffer tube & contoured cheek rest
+	_mesh(carbine, _cyl(0.017, 0.017, 0.135, 10), gun_mid, Vector3(0.0, 0.008, 0.185), rot_z)
+	_mesh(carbine, _box(0.044, 0.076, 0.125), gun_dark, Vector3(0.0, -0.010, 0.215))
+	_mesh(carbine, _box(0.048, 0.022, 0.095), armor, Vector3(0.0, 0.030, 0.205))
+	_mesh(carbine, _box(0.050, 0.007, 0.082), trim, Vector3(0.0, 0.042, 0.205))
+	# Angled tactical magazine & magwell
+	_mesh(carbine, _box(0.046, 0.032, 0.058), gun_dark, Vector3(0.0, -0.042, -0.056))
+	_mesh(carbine, _box(0.034, 0.104, 0.046), gun_mid, Vector3(0.0, -0.092, -0.072), Vector3(-0.24, 0.0, 0.0))
+	_mesh(carbine, _box(0.038, 0.014, 0.050), armor_dark, Vector3(0.0, -0.140, -0.084), Vector3(-0.24, 0.0, 0.0))
+	# Vented barrel shroud & inner rifled barrel
+	_mesh(carbine, _cyl(0.012, 0.012, 0.235, 10), steel, Vector3(0.0, 0.016, -0.225), rot_z)
+	_mesh(carbine, _box(0.050, 0.050, 0.168), gun_dark, Vector3(0.0, 0.014, -0.202))
+	_mesh(carbine, _box(0.038, 0.012, 0.160), armor, Vector3(0.0, 0.040, -0.202))
+	_mesh(carbine, _box(0.038, 0.012, 0.154), armor, Vector3(0.0, -0.014, -0.202))
+	for i in 4:
+		var vz := -0.145 - float(i) * 0.036
+		for sx: float in [-1.0, 1.0]:
+			_mesh(carbine, _box(0.006, 0.016, 0.020), gun_mid, Vector3(sx * 0.026, 0.014, vz))
+	# Top Picatinny rail with machined cross-lug notches
+	_mesh(carbine, _box(0.026, 0.008, 0.340), gun_mid, Vector3(0.0, 0.051, -0.095))
+	for i in 10:
+		_mesh(carbine, _box(0.030, 0.005, 0.012), gun_dark, Vector3(0.0, 0.055, 0.060 - float(i) * 0.034))
+	# Holographic amber optic sight frame & glowing reticle
+	var optic := Node3D.new()
+	optic.position = Vector3(0.0, 0.062, 0.005)
+	carbine.add_child(optic)
+	_mesh(optic, _box(0.044, 0.012, 0.068), gun_dark, Vector3(0.0, 0.0, 0.0))
+	for sx: float in [-1.0, 1.0]:
+		_mesh(optic, _box(0.007, 0.036, 0.048), gun_dark, Vector3(sx * 0.020, 0.022, 0.0))
+		_mesh(optic, _box(0.005, 0.014, 0.034), trim, Vector3(sx * 0.024, 0.022, 0.0))
+	_mesh(optic, _box(0.044, 0.007, 0.042), gun_dark, Vector3(0.0, 0.041, 0.0))
+	_mesh(optic, _box(0.005, 0.005, 0.003), amber_pip, Vector3(0.0, 0.022, -0.004))
+	for sx: float in [-1.0, 1.0]:
+		_mesh(optic, _box(0.007, 0.002, 0.002), amber_pip, Vector3(sx * 0.010, 0.022, -0.004))
+	# Slotted muzzle brake with glowing amber muzzle (bound to `glow`)
+	_mesh(carbine, _box(0.032, 0.032, 0.056), gun_dark, Vector3(0.0, 0.016, -0.322))
+	for sz: float in [-0.308, -0.326]:
+		_mesh(carbine, _box(0.035, 0.014, 0.009), glow, Vector3(0.0, 0.016, sz))
+	_mesh(carbine, _cyl(0.016, 0.016, 0.018, 10), glow, Vector3(0.0, 0.016, -0.354), rot_z)
+
+	# --- right hand: armored gauntlet + sleek Arc Pistol ---
+	var pistol := Node3D.new()
 	pistol.position = Vector3(0.23, -0.27, -0.3)
 	root.add_child(pistol)
-	_mesh(pistol, _cyl(0.058, 0.07, 0.24), armor, Vector3(-0.02, -0.03, 0.09), Vector3(PI / 2, 0, 0))
-	_mesh(pistol, _box(0.13, 0.012, 0.16), trim, Vector3(-0.02, 0.035, 0.09))
-	_mesh(pistol, _box(0.1, 0.05, 0.11), armor, Vector3(0, 0, -0.07))
-	_mesh(pistol, _box(0.05, 0.07, 0.18), gun, Vector3(0, 0.05, -0.14))                           # pistol body
-	_mesh(pistol, _box(0.054, 0.02, 0.06), trim, Vector3(0, 0.09, -0.08))
-	var emitter := _glow_mat("#7fd4ff", 0.2, 0.0)                # the emitter: glows on specials
-	_mesh(pistol, _cyl(0.02, 0.026, 0.04, 8), emitter, Vector3(0, 0.055, -0.25), Vector3(PI / 2, 0, 0))
+	_build_captain_gauntlet(pistol, 1.0, armor, armor_dark, trim, gun_mid, amber_pip)
+
+	var arc_gun := Node3D.new()
+	arc_gun.position = Vector3(0.0, 0.052, -0.135)
+	pistol.add_child(arc_gun)
+	# Ergonomic grip & trigger guard
+	_mesh(arc_gun, _box(0.034, 0.088, 0.046), armor_dark, Vector3(0.0, -0.046, 0.054), Vector3(0.24, 0.0, 0.0))
+	_mesh(arc_gun, _box(0.036, 0.068, 0.012), trim, Vector3(0.0, -0.044, 0.075), Vector3(0.24, 0.0, 0.0))
+	_mesh(arc_gun, _box(0.020, 0.007, 0.048), gun_dark, Vector3(0.0, -0.046, 0.016))
+	# Sleek chamfered slide receiver & rear amber iron-sight pips
+	_mesh(arc_gun, _box(0.050, 0.056, 0.132), armor, Vector3(0.0, 0.006, 0.018))
+	_mesh(arc_gun, _box(0.046, 0.018, 0.106), trim, Vector3(0.0, 0.038, 0.024))
+	for sx: float in [-1.0, 1.0]:
+		_mesh(arc_gun, _box(0.006, 0.006, 0.006), amber_pip, Vector3(sx * 0.012, 0.049, 0.072))
+	# Split dark-steel plasma rails (upper & lower rails framing an open plasma channel)
+	for sy: float in [-1.0, 1.0]:
+		_mesh(arc_gun, _box(0.038, 0.016, 0.118), gun_dark, Vector3(0.0, 0.006 + sy * 0.022, -0.078))
+		_mesh(arc_gun, _box(0.022, 0.006, 0.112), steel, Vector3(0.0, 0.006 + sy * 0.013, -0.078))
+	_mesh(arc_gun, _box(0.048, 0.050, 0.018), gun_mid, Vector3(0.0, 0.006, -0.046))
+	# Glowing cyan capacitor cells in dark-steel side cages & dorsal charge pips
+	for sx: float in [-1.0, 1.0]:
+		_mesh(arc_gun, _cyl(0.010, 0.010, 0.074, 8), cyan_cell, Vector3(sx * 0.028, 0.006, -0.018), rot_z)
+		for cz: float in [-0.044, 0.008]:
+			_mesh(arc_gun, _box(0.012, 0.026, 0.012), gun_dark, Vector3(sx * 0.028, 0.006, cz))
+	for i in 3:
+		_mesh(arc_gun, _box(0.018, 0.005, 0.010), cyan_cell, Vector3(0.0, 0.048, 0.010 - float(i) * 0.018))
+	# Central plasma acceleration core & charging barrel emitter (bound to `wand_glow`)
+	_mesh(arc_gun, _cyl(0.007, 0.007, 0.115, 8), emitter, Vector3(0.0, 0.006, -0.078), rot_z)
+	_mesh(arc_gun, _cyl(0.018, 0.024, 0.040, 10), emitter, Vector3(0.0, 0.006, -0.132), rot_z)
+	_mesh(arc_gun, _torus(0.020, 0.024, 12, 6), steel, Vector3(0.0, 0.006, -0.126), rot_z)
+	# Subtle cyan OmniLight3D on the arc emitter
+	_light(arc_gun, Vector3(0.0, 0.008, -0.150), "#76d6ff", 0.28, 1.10)
+
 	return {"root": root, "pivot": pivot, "base_z": -0.32, "glow": glow,
 		"wand_pivot": pistol, "wand_base_z": -0.3, "wand_glow": emitter, "dagger": null, "tome": null}
 
 
-## The Bender: wrapped forearms in a slate-teal robe. The left hand is open (darts, swats, lobs);
-## the right is the focus hand, with four element orbs (stone, rime, cinder, gust) hovering over the palm.
-## The orb of the element being used lights up.
+## Shared Bender layered slate-teal martial arts robe with gold-trimmed flared cuff,
+## crisscross linen forearm wraps with bronze clasp, and sculpted open/cupped martial hand.
+## `side`: -1.0 for left hand, +1.0 for right focus hand.
+static func _build_bender_arm(parent: Node3D, side: float, open_pose: bool, robe: Material,
+		robe_dark: Material, gold: Material, bronze: Material, wrap: Material,
+		wrap_shade: Material, skin: Material, skin_shade: Material,
+		palm_glow: Material, chi_pip: Material) -> void:
+	var rot_z := Vector3(-PI / 2.0, 0.0, 0.0)
+	var sx_off := -side * 0.020
+	# Layered slate-teal martial arts robe sleeve & gold-trimmed flared bell cuff
+	_mesh(parent, _cyl(0.056, 0.078, 0.215, 12), robe, Vector3(sx_off, -0.022, 0.132), rot_z)
+	_mesh(parent, _cyl(0.072, 0.058, 0.068, 12), robe, Vector3(sx_off * 0.75, -0.017, 0.036), rot_z)
+	_mesh(parent, _cyl(0.058, 0.046, 0.056, 10), robe_dark, Vector3(sx_off * 0.75, -0.017, 0.028), rot_z)
+	_mesh(parent, _cyl(0.0745, 0.0715, 0.013, 12), gold, Vector3(sx_off * 0.72, -0.017, 0.008), rot_z)
+	_mesh(parent, _cyl(0.065, 0.063, 0.008, 12), gold, Vector3(sx_off * 0.80, -0.019, 0.056), rot_z)
+	for k in 4:
+		var ang := float(k) * PI * 0.5 + PI * 0.25
+		_mesh(parent, _box(0.011, 0.011, 0.011), gold,
+			Vector3(sx_off * 0.72 + cos(ang) * 0.068, -0.017 + sin(ang) * 0.068, 0.028),
+			Vector3(0.0, 0.0, ang))
+	# Layered crisscross linen forearm wraps with bronze clasp
+	for i in 5:
+		var wz := 0.018 - float(i) * 0.017
+		var rad := 0.045 - float(i) * 0.0012
+		var mat_w := wrap if i % 2 == 0 else wrap_shade
+		var tilt := 0.18 if i % 2 == 0 else -0.18
+		_mesh(parent, _cyl(rad, rad + 0.001, 0.022, 10), mat_w,
+			Vector3(sx_off * lerpf(0.55, 0.10, float(i) / 4.0), -0.012, wz),
+			Vector3(-PI / 2.0 + tilt * 0.35, 0.0, tilt))
+	# Diagonal crisscross wrap ribbons across top of wrist
+	for sx: float in [-1.0, 1.0]:
+		_mesh(parent, _box(0.016, 0.007, 0.072), wrap,
+			Vector3(sx_off * 0.25, 0.028, -0.018), Vector3(0.0, sx * 0.52, 0.0))
+	# Hammered bronze wrist clasp & twin studs on outer forearm
+	_mesh(parent, _box(0.012, 0.022, 0.036), bronze, Vector3(sx_off * 0.30 + side * 0.042, -0.004, -0.016))
+	for sz: float in [-0.010, 0.010]:
+		_mesh(parent, _box(0.015, 0.008, 0.008), gold, Vector3(sx_off * 0.30 + side * 0.043, -0.004, -0.016 + sz))
+	# Sculpted wrist, palm, thenar pad & knuckle ridge
+	_mesh(parent, _cyl(0.033, 0.038, 0.044, 10), skin_shade, Vector3(0.0, -0.006, -0.056), rot_z)
+	_mesh(parent, _box(0.086, 0.034, 0.098), skin, Vector3(0.0, -0.002, -0.096))
+	_mesh(parent, _sphere(0.024, 8, 6), skin, Vector3(-side * 0.032, 0.002, -0.088), Vector3.ZERO, Vector3(0.95, 0.72, 1.25))
+	_mesh(parent, _cyl(0.016, 0.016, 0.084, 8), skin_shade, Vector3(0.0, 0.002, -0.142), Vector3(0.0, 0.0, PI / 2.0))
+	# Articulated open/cupped fingers
+	var lengths: Array[float] = [0.064, 0.072, 0.066, 0.052]
+	for i in 4:
+		var fx := (-0.030 + float(i) * 0.020) * (-side)
+		var fl := lengths[i]
+		var splay := (float(i) - 1.5) * 0.075 * side
+		if open_pose:
+			# Poised open martial fingers (3 joints)
+			_mesh(parent, _box(0.016, 0.018, fl * 0.48), skin, Vector3(fx, 0.002, -0.156), Vector3(0.06, splay, 0.0))
+			_mesh(parent, _box(0.014, 0.016, fl * 0.38), skin, Vector3(fx - sin(splay) * 0.022, 0.005, -0.184), Vector3(0.16, splay, 0.0))
+			_mesh(parent, _box(0.012, 0.014, fl * 0.28), skin_shade, Vector3(fx - sin(splay) * 0.038, 0.010, -0.204), Vector3(0.28, splay, 0.0))
+		else:
+			# Gracefully cupped focus fingers framing the orbiting elemental foci
+			_mesh(parent, _box(0.016, 0.018, fl * 0.48), skin, Vector3(fx, 0.006, -0.154), Vector3(0.32, splay, 0.0))
+			_mesh(parent, _box(0.014, 0.016, fl * 0.38), skin_shade, Vector3(fx - sin(splay) * 0.018, 0.022, -0.178), Vector3(0.72, splay, 0.0))
+	# Articulated opposable thumb
+	if open_pose:
+		_mesh(parent, _box(0.020, 0.020, 0.044), skin, Vector3(-side * 0.050, 0.002, -0.104), Vector3(0.08, side * 0.62, 0.0))
+		_mesh(parent, _box(0.017, 0.017, 0.034), skin_shade, Vector3(-side * 0.070, 0.006, -0.128), Vector3(0.18, side * 0.40, 0.0))
+	else:
+		_mesh(parent, _box(0.020, 0.020, 0.044), skin, Vector3(-side * 0.048, 0.008, -0.102), Vector3(0.26, side * 0.52, 0.0))
+		_mesh(parent, _box(0.017, 0.017, 0.032), skin_shade, Vector3(-side * 0.058, 0.022, -0.128), Vector3(0.58, side * 0.35, 0.0))
+	# Glowing elemental runic palm sigil on upper palm/dorsal surface
+	_mesh(parent, _box(0.042, 0.005, 0.042), bronze, Vector3(0.0, 0.016, -0.098), Vector3(0.0, PI / 4.0, 0.0))
+	_mesh(parent, _box(0.032, 0.006, 0.032), palm_glow, Vector3(0.0, 0.017, -0.098), Vector3(0.0, PI / 4.0, 0.0))
+	_mesh(parent, _box(0.068, 0.005, 0.009), palm_glow, Vector3(0.0, 0.017, -0.098))
+	_mesh(parent, _box(0.009, 0.005, 0.056), palm_glow, Vector3(0.0, 0.017, -0.098))
+	_mesh(parent, _box(0.014, 0.007, 0.014), chi_pip, Vector3(0.0, 0.018, -0.098), Vector3(0.0, PI / 4.0, 0.0))
+
+
+## The Bender: layered slate-teal martial robes with gold-trimmed flared cuffs, crisscross linen
+## forearm wraps with bronze clasps, sculpted palms with glowing elemental runic sigils, and
+## a right focus hand cradling a multi-faceted crystal core orbited by 4 sculpted elemental foci.
 static func build_bender(cam: Node3D) -> Dictionary:
 	var root := Node3D.new()
 	cam.add_child(root)
-	var robe := _mat("#2c5f66", 0.9)
-	var wrap := _mat("#d9cfb8", 0.95)
-	var skin := _mat("#c8916b", 0.8)
+	var robe := _mat("#2a5e67", 0.88, 0.04)
+	var robe_dark := _mat("#16373e", 0.94, 0.0)
+	var gold := _mat("#e0b34c", 0.26, 0.88)
+	var bronze := _mat("#a87338", 0.34, 0.84)
+	var wrap := _mat("#dcd1b8", 0.94, 0.0)
+	var wrap_shade := _mat("#bfb294", 0.96, 0.0)
+	var skin := _mat("#cb936c", 0.72, 0.0)
+	var skin_shade := _mat("#b37b56", 0.78, 0.0)
+	var glow := _glow_mat("#d4f6ee", 0.22, 0.20, 2.5)
+	var chi_pip := _emissive_mat("#c2f7ea", "#4fd8c6", 0.95, 0.20, 0.1)
+	var core := _glow_mat("#fff6e0", 0.14, 0.15, 2.8)
+	var core_heart := _emissive_mat("#fffaf0", "#ffe0a6", 1.35, 0.12, 0.0)
 
-	var pivot := Node3D.new()                                   # left hand
+	# --- left hand: martial open palm with glowing elemental runic sigil ---
+	var pivot := Node3D.new()
 	pivot.position = Vector3(-0.24, -0.26, -0.3)
 	root.add_child(pivot)
-	_mesh(pivot, _cyl(0.05, 0.065, 0.24), robe, Vector3(0.02, -0.02, 0.08), Vector3(PI / 2, 0, 0))
-	_mesh(pivot, _cyl(0.045, 0.05, 0.08), wrap, Vector3(0.01, -0.01, -0.03), Vector3(PI / 2, 0, 0))   # wrist wrap
-	_mesh(pivot, _box(0.09, 0.04, 0.11), skin, Vector3(0, 0, -0.1))
-	for i in 4:                                                 # fingers open, palm forward
-		_mesh(pivot, _box(0.018, 0.022, 0.07), skin, Vector3(-0.03 + i * 0.02, 0.0, -0.19))
-	_mesh(pivot, _box(0.022, 0.022, 0.06), skin, Vector3(0.055, 0.0, -0.11), Vector3(0, -0.6, 0))
-	var glow := _glow_mat("#cfe7e9", 0.4, 0.0)                  # a band of light across the palm on swings
-	_mesh(pivot, _box(0.092, 0.006, 0.03), glow, Vector3(0, 0.022, -0.1))
+	_build_bender_arm(pivot, -1.0, true, robe, robe_dark, gold, bronze, wrap, wrap_shade, skin, skin_shade, glow, chi_pip)
 
-	var focus := Node3D.new()                                   # right hand: the focus
+	# --- right hand: focus hand cradling crystal core + 4 sculpted elemental foci ---
+	var focus := Node3D.new()
 	focus.position = Vector3(0.23, -0.27, -0.3)
 	root.add_child(focus)
-	_mesh(focus, _cyl(0.05, 0.065, 0.24), robe, Vector3(-0.02, -0.02, 0.08), Vector3(PI / 2, 0, 0))
-	_mesh(focus, _cyl(0.045, 0.05, 0.08), wrap, Vector3(-0.01, -0.01, -0.03), Vector3(PI / 2, 0, 0))
-	_mesh(focus, _box(0.09, 0.04, 0.11), skin, Vector3(0, 0, -0.1))
-	var core := _glow_mat("#fff6e0", 0.2, 0.0)                  # a small light the orbs circle
-	_mesh(focus, _sphere(0.014), core, Vector3(0, 0.08, -0.12))
+	_build_bender_arm(focus, 1.0, false, robe, robe_dark, gold, bronze, wrap, wrap_shade, skin, skin_shade, core, chi_pip)
+
+	var center := Vector3(0.0, 0.095, -0.115)
+	# Hovering multi-faceted crystal core (bound to `wand_glow`) + inner heart + fine gold halo
+	_mesh(focus, _cyl(0.001, 0.017, 0.026, 6), core, center + Vector3(0.0, 0.013, 0.0))
+	_mesh(focus, _cyl(0.017, 0.001, 0.026, 6), core, center + Vector3(0.0, -0.013, 0.0))
+	_mesh(focus, _sphere(0.009, 6, 3), core_heart, center)
+	_mesh(focus, _torus(0.023, 0.026, 14, 6), gold, center, Vector3(0.55, 0.35, 0.20))
+	# Subtle OmniLight3D illuminating the focus hand and sculpted elemental foci
+	_light(focus, center, "#dff5ee", 0.20, 1.10)
+
+	# 4 distinct sculpted elemental foci bound to `orbs` (stone, rime, cinder, gust)
 	var orbs := {}
 	var k := 0
 	for e: String in ["stone", "rime", "cinder", "gust"]:
-		var om := _glow_mat(Fighters.ELEM_COLOR[e], 0.3, 0.0)
+		var rough := 0.18 if e == "rime" else (0.22 if e == "cinder" else (0.24 if e == "gust" else 0.55))
+		var om := _glow_mat(Fighters.ELEM_COLOR[e], rough, 0.12 if e != "stone" else 0.05)
 		om.emission = Color(Fighters.ELEM_COLOR[e]) * 0.25
-		var a := k * TAU / 4.0 + 0.4
-		_mesh(focus, _sphere(0.017), om, Vector3(cos(a) * 0.05, 0.08 + sin(a * 2.0) * 0.008, -0.12 + sin(a) * 0.05))
+		var a := float(k) * TAU / 4.0 + 0.45
+		var elem_node := Node3D.new()
+		elem_node.position = center + Vector3(cos(a) * 0.058, sin(a * 2.0) * 0.009, sin(a) * 0.058)
+		focus.add_child(elem_node)
+		if e == "stone":
+			# Faceted rock octahedron with angled chiseled mineral facet
+			_mesh(elem_node, _cyl(0.002, 0.018, 0.019, 4), om, Vector3(0.0, 0.0095, 0.0), Vector3(0.0, PI / 4.0, 0.0))
+			_mesh(elem_node, _cyl(0.018, 0.002, 0.019, 4), om, Vector3(0.0, -0.0095, 0.0), Vector3(0.0, PI / 4.0, 0.0))
+			_mesh(elem_node, _box(0.018, 0.018, 0.018), om, Vector3.ZERO, Vector3(0.55, 0.75, 0.40))
+		elif e == "rime":
+			# Jagged ice crystal prism with tapered hex tips & side crystal splinters
+			_mesh(elem_node, _cyl(0.009, 0.010, 0.024, 6), om, Vector3.ZERO, Vector3(0.18, 0.0, -0.15))
+			_mesh(elem_node, _cyl(0.001, 0.009, 0.015, 6), om, Vector3(0.003, 0.019, 0.003), Vector3(0.18, 0.0, -0.15))
+			_mesh(elem_node, _cyl(0.010, 0.001, 0.014, 6), om, Vector3(-0.003, -0.018, -0.003), Vector3(0.18, 0.0, -0.15))
+			_mesh(elem_node, _cyl(0.001, 0.006, 0.020, 5), om, Vector3(0.011, 0.004, -0.004), Vector3(-0.25, 0.0, -0.68))
+			_mesh(elem_node, _cyl(0.001, 0.005, 0.017, 5), om, Vector3(-0.010, 0.002, 0.006), Vector3(0.35, 0.0, 0.62))
+		elif e == "cinder":
+			# Blazing faceted ember shard with flaring flame fins
+			_mesh(elem_node, _cyl(0.001, 0.013, 0.032, 5), om, Vector3(0.0, 0.006, 0.0), Vector3(-0.12, 0.20, 0.14))
+			_mesh(elem_node, _cyl(0.013, 0.002, 0.014, 5), om, Vector3(0.0, -0.015, 0.0), Vector3(-0.12, 0.20, 0.14))
+			_mesh(elem_node, _box(0.008, 0.022, 0.008), om, Vector3(0.009, 0.004, -0.005), Vector3(0.30, 0.45, -0.45))
+			_mesh(elem_node, _box(0.007, 0.019, 0.007), om, Vector3(-0.009, 0.002, 0.006), Vector3(-0.28, -0.40, 0.50))
+		else:
+			# Sleek glowing wind torus ring with nested inner eddy swirl
+			_mesh(elem_node, _torus(0.013, 0.019, 16, 8), om, Vector3.ZERO, Vector3(0.65, 0.35, -0.25))
+			_mesh(elem_node, _torus(0.007, 0.010, 12, 6), om, Vector3.ZERO, Vector3(-0.55, 0.85, 0.45))
 		orbs[e] = om
 		k += 1
+
 	return {"root": root, "pivot": pivot, "base_z": -0.3, "glow": glow,
 		"wand_pivot": focus, "wand_base_z": -0.3, "wand_glow": core, "dagger": null, "tome": null, "orbs": orbs}
 
@@ -231,6 +670,18 @@ static func _torus(inner_r: float, outer_r: float, rings := 14, segs := 8) -> To
 	t.rings = rings
 	t.ring_segments = segs
 	return t
+
+
+static func _light(parent: Node3D, at: Vector3, c: String, energy := 0.6, rng := 1.1, atten := 1.8) -> OmniLight3D:
+	var l := OmniLight3D.new()
+	l.position = at
+	l.light_color = Color(c)
+	l.light_energy = energy
+	l.omni_range = rng
+	l.omni_attenuation = atten
+	l.shadow_enabled = false
+	parent.add_child(l)
+	return l
 
 
 ## Heroic battle-forged Rune Warhammer: leather-wrapped oak haft, bronze pommel, iron collars,

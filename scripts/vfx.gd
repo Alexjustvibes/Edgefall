@@ -4,7 +4,7 @@ extends Node3D
 ## crescent swing arcs, jump/land rings, Wizard float motes, KO sky-pillar blasts, grab runes,
 ## and tapered launch trails. Self-updates in _process(dt) with strict particle caps & headless safety.
 
-const MAX_ITEMS := 180
+const MAX_ITEMS := 220
 
 var _items: Array = []          # active transient VFX entries
 var _meshes := {}               # cached shared procedural meshes
@@ -135,6 +135,20 @@ func _update_item(it: Dictionary, node: Node3D, dt: float, t: float) -> void:
 			var l := node as OmniLight3D
 			if l:
 				l.light_energy = it.energy * pow(1.0 - t, 2.2)
+		"chunk":
+			var vel: Vector3 = it.vel
+			vel.y += it.grav * dt
+			vel *= maxf(0.0, 1.0 - it.drag * dt)
+			it.vel = vel
+			node.position += vel * dt
+			var spv: Vector3 = it.spin_v
+			node.rotate_x(spv.x * dt)
+			node.rotate_y(spv.y * dt)
+			node.rotate_z(spv.z * dt)
+			var shrink := 1.0 - clampf((t - 0.55) / 0.45, 0.0, 1.0)
+			var base_s: Vector3 = it.s_vec
+			node.scale = base_s * maxf(0.03, shrink)
+			_set_alpha(it, (1.0 - clampf((t - 0.6) / 0.4, 0.0, 1.0)) * it.alpha)
 
 
 func _set_alpha(it: Dictionary, a: float) -> void:
@@ -204,7 +218,8 @@ func hit_burst(pos: Vector3, dir: Vector3, kb: float, special: bool, dmg: float 
 
 
 ## Sleek curved glowing slash/arcane energy wave in world space aligned to attack direction.
-func swing_arc(origin: Vector3, forward: Vector3, right: Vector3, up: Vector3, dir_name: String, special: bool, wizard: bool) -> void:
+## Optional 8th parameter `fighter` selects distinct hero palettes across the full 6-fighter roster.
+func swing_arc(origin: Vector3, forward: Vector3, right: Vector3, up: Vector3, dir_name: String, special: bool, wizard: bool, fighter := "") -> void:
 	if not is_inside_tree():
 		return
 	_ensure_meshes()
@@ -222,6 +237,9 @@ func swing_arc(origin: Vector3, forward: Vector3, right: Vector3, up: Vector3, d
 	u = r.cross(f).normalized()
 	# In Godot, -Z is forward, +X is right, +Y is up
 	var cam_basis := Basis(r, u, -f)
+
+	var hero := fighter if fighter != "" else ("wizard" if wizard else "hammer")
+	var is_wiz := hero == "wizard"
 
 	var roll := 0.0
 	var ang0 := -1.1
@@ -248,11 +266,11 @@ func swing_arc(origin: Vector3, forward: Vector3, right: Vector3, up: Vector3, d
 			ang0 = -1.15
 			ang1 = 1.15
 		_: # neutral: crisp diagonal slash or tight arcane thrust wave
-			roll = -0.52 if not wizard else 0.35
+			roll = -0.52 if not is_wiz else 0.35
 			ang0 = -0.85
 			ang1 = 0.85
-			s0 = 0.88 if wizard else 1.05
-			s1 = 1.35 if wizard else 1.55
+			s0 = 0.88 if is_wiz else 1.05
+			s1 = 1.35 if is_wiz else 1.55
 
 	if special:
 		s0 *= 1.18
@@ -260,24 +278,80 @@ func swing_arc(origin: Vector3, forward: Vector3, right: Vector3, up: Vector3, d
 
 	var col_main: Color
 	var col_edge: Color
-	if wizard:
-		col_main = Color("#5ee8ff") if special else Color("#a98cff")
-		col_edge = Color("#e87bff") if special else Color("#7ceeff")
-	else:
-		col_main = Color("#ff8e2b") if special else Color("#ffe9ad")
-		col_edge = Color("#fff5cc") if special else Color("#ffffff")
+	var spark_col: Color = Color("#ffffff")
+	var double_arc := special or is_wiz
+	match hero:
+		"wizard":
+			col_main = Color("#5ee8ff") if special else Color("#a98cff")
+			col_edge = Color("#e87bff") if special else Color("#7ceeff")
+			spark_col = Color("#7ceeff")
+		"bender":
+			# Jade & elemental wind-gold
+			col_main = Color("#48e6a8") if special else Color("#9ef7d4")
+			col_edge = Color("#ffd46b") if special else Color("#78f0ff")
+			spark_col = Color("#b8ffdc")
+			double_arc = true
+		"spiderguy":
+			# Electric neon teal & pearlescent white silk
+			col_main = Color("#24f0d4") if special else Color("#c2fff5")
+			col_edge = Color("#ffffff") if special else Color("#34e6cc")
+			spark_col = Color("#7ff8e8")
+			double_arc = true
+			y_scale = 0.86
+		"captain":
+			# Tactical cyan plasma (Arc Blade special) / warm amber-gold rifle stock (normal)
+			col_main = Color("#4be2ff") if special else Color("#ffaa44")
+			col_edge = Color("#ffffff") if special else Color("#ffe6a3")
+			spark_col = Color("#6beeff") if special else Color("#ffd27a")
+			if special:
+				s0 *= 1.12
+				s1 *= 1.18
+				double_arc = true
+		"cube":
+			# Molten gold & chiseled stone flash
+			col_main = Color("#ffb838") if special else Color("#e2a93b")
+			col_edge = Color("#fff2ad") if special else Color("#ff8a24")
+			spark_col = Color("#ffd970")
+			double_arc = true
+		_:
+			col_main = Color("#ff8e2b") if special else Color("#ffe9ad")
+			col_edge = Color("#fff5cc") if special else Color("#ffffff")
+			spark_col = Color("#ffe088")
 
-	var life := 0.21 if special else 0.16
+	var life := 0.22 if special else 0.16
 	var arc_basis := cam_basis * Basis(Vector3.FORWARD, roll)
-	_spawn_arc_mesh(origin, f, arc_basis, ang0, ang1, 0.25, 0.72 if special else 0.52, s0, s1, y_scale, life, col_main, 0.92)
+	_spawn_arc_mesh(origin, f, arc_basis, ang0, ang1, 0.25, 0.72 if special else 0.52, s0, s1, y_scale, life, col_main, 0.94)
 
-	# Secondary inner/accent wave for specials and wizard casts
-	if special or wizard:
+	# Secondary inner/accent wave for specials, wizard casts, and hero signatures
+	if double_arc:
 		_spawn_arc_mesh(
 			origin, f, arc_basis * Basis(Vector3.FORWARD, 0.12 if not special else -0.18),
 			ang0 * 0.85, ang1 * 1.1, 0.32, 0.88 if special else 0.65,
-			s0 * 0.76, s1 * 1.08, y_scale * 0.8, life * 1.12, col_edge, 0.72
+			s0 * 0.76, s1 * 1.08, y_scale * 0.8, life * 1.12, col_edge, 0.76
 		)
+
+	# Hero accent sparks along high-energy special slashes (e.g. Arc Blade, silk whips, elemental swats, Chip Swing)
+	if special and hero in ["captain", "bender", "spiderguy", "cube"]:
+		var count := 6 if hero == "captain" else 4
+		for k in count:
+			var frac := float(k) / float(max(1, count - 1))
+			var ang := lerpf(ang0 * 0.6, ang1 * 0.6, frac)
+			var local_d := Vector3(sin(ang), randf_range(-0.12, 0.12), -cos(ang)).normalized()
+			var world_d := (arc_basis * local_d).normalized()
+			_spawn_spark(
+				origin + world_d * (s0 * 0.75),
+				world_d * randf_range(5.5, 10.5),
+				0.18 + randf() * 0.08,
+				0.032,
+				0.28 if hero == "captain" else 0.20,
+				0.04,
+				spark_col if k % 2 == 0 else col_edge,
+				0.92,
+				-4.0,
+				5.0
+			)
+		if hero == "captain":
+			_spawn_light(origin + f * 0.9, Color("#5ee8ff"), 2.8, 5.5, 0.14)
 
 
 ## Expanding horizontal wind/mana ring at feet on jump (brighter cyan-white double ring on air jump).
@@ -490,6 +564,155 @@ func trail_tick(dt: float, bodies: Array) -> void:
 			)
 
 
+## Master Captain Guy's Barrier soak: electric cyan hexagonal energy deflection ripple.
+func barrier_hit(pos: Vector3) -> void:
+	if not is_inside_tree():
+		return
+	_ensure_meshes()
+	_spawn_flash(pos, 0.18, 0.78, 0.13, Color("#d4f9ff"), 0.86)
+	var b1 := Basis(Vector3.RIGHT, PI * 0.45) * Basis(Vector3.UP, randf() * TAU)
+	var b2 := Basis(Vector3.RIGHT, -PI * 0.32) * Basis(Vector3.UP, randf() * TAU)
+	_spawn_ring(pos, b1, 0.24, 1.35, 0.22, 0.04, 0.26, Color("#4ee6ff"), 0.94, 5.5, "hex_ring")
+	_spawn_ring(pos, b2, 0.20, 1.08, 0.16, 0.03, 0.22, Color("#b8f5ff"), 0.82, -7.0, "hex_ring")
+	for i in 8:
+		var a := i * TAU / 8.0 + randf() * 0.25
+		var d := Vector3(cos(a), randf_range(-0.45, 0.55), sin(a)).normalized()
+		_spawn_spark(
+			pos + d * 0.22,
+			d * randf_range(5.5, 10.5),
+			0.18 + randf() * 0.10,
+			0.034,
+			0.26,
+			0.04,
+			Color("#5ce8ff") if i % 2 == 0 else Color("#ffffff"),
+			0.94,
+			-4.0,
+			5.5
+		)
+	_spawn_light(pos, Color("#5ce8ff"), 2.8, 5.8, 0.16)
+
+
+## Master Captain Guy's Barrier depleted: dramatic shattering cyan hex-shield rings + sparks.
+func barrier_break(pos: Vector3) -> void:
+	if not is_inside_tree():
+		return
+	_ensure_meshes()
+	_spawn_flash(pos, 0.30, 1.65, 0.20, Color("#ffffff"), 0.96)
+	_spawn_ring(pos, Basis.IDENTITY, 0.32, 2.35, 0.28, 0.04, 0.34, Color("#4be6ff"), 0.96, 6.5, "hex_ring")
+	_spawn_ring(pos, Basis(Vector3.RIGHT, PI * 0.46), 0.28, 2.05, 0.24, 0.03, 0.30, Color("#c8f8ff"), 0.90, -8.5, "hex_ring")
+	_spawn_ring(pos, Basis(Vector3.FORWARD, PI * 0.38), 0.24, 1.85, 0.18, 0.03, 0.28, Color("#ff9c38"), 0.80, 9.0, "ring")
+	for i in 14:
+		var d := Vector3(randf_range(-1.0, 1.0), randf_range(-0.6, 1.0), randf_range(-1.0, 1.0)).normalized()
+		_spawn_spark(
+			pos + d * 0.25,
+			d * randf_range(8.0, 16.5),
+			0.24 + randf() * 0.16,
+			0.040,
+			0.36,
+			0.05,
+			Color("#5ce8ff") if i % 3 != 0 else Color("#ffffff"),
+			0.96,
+			-9.0,
+			4.2
+		)
+	for i in 7:
+		var a := i * TAU / 7.0 + randf() * 0.3
+		var d := Vector3(cos(a), randf_range(0.15, 0.85), sin(a)).normalized()
+		_spawn_mote(pos + d * 0.3, d * randf_range(4.2, 8.2), 0.38 + randf() * 0.16, randf_range(0.09, 0.15),
+			Color("#8ef0ff") if i % 2 == 0 else Color("#e6fbff"), 0.94)
+	_spawn_light(pos, Color("#6beeff"), 4.6, 9.0, 0.26)
+
+
+## Spider-Guy's Hunch: crisp electric-teal sixth-sense diamond pulse.
+func hunch_flash(pos: Vector3) -> void:
+	if not is_inside_tree():
+		return
+	_ensure_meshes()
+	_spawn_flash(pos, 0.14, 0.72, 0.16, Color("#c8fff4"), 0.90)
+	_spawn_ring(pos, Basis.IDENTITY, 0.22, 1.48, 0.18, 0.02, 0.26, Color("#24f0d4"), 0.95, 9.0, "ring")
+	_spawn_ring(pos, Basis(Vector3.RIGHT, PI * 0.5), 0.18, 1.22, 0.14, 0.02, 0.22, Color("#e8fff9"), 0.88, -11.0, "hex_ring")
+	_spawn_mote(pos, Vector3(0, 0.6, 0), 0.28, 0.22, Color("#66ffea"), 0.95)
+	for i in 6:
+		var a := i * TAU / 6.0
+		var d := Vector3(cos(a), 0.22 if i % 2 == 0 else -0.18, sin(a)).normalized()
+		_spawn_spark(
+			pos + d * 0.18,
+			d * randf_range(5.5, 9.2),
+			0.18 + randf() * 0.08,
+			0.032,
+			0.30,
+			0.04,
+			Color("#28f2d6") if i % 2 == 0 else Color("#ffffff"),
+			0.95,
+			0.0,
+			5.8
+		)
+	_spawn_light(pos, Color("#28f0d4"), 2.8, 5.5, 0.18)
+
+
+## Cube Guy's Burrow Dash entry/exit: erupting earthen dust plume + tumbling rock shards.
+func burrow_plume(pos: Vector3) -> void:
+	if not is_inside_tree():
+		return
+	_ensure_meshes()
+	var at := pos + Vector3(0, 0.08, 0)
+	_spawn_ring(at, Basis.IDENTITY, 0.30, 1.75, 0.18, 0.03, 0.28, Color("#e2a93b"), 0.86, 4.0, "ring")
+	for i in 7:
+		var a := i * TAU / 7.0 + randf_range(-0.2, 0.2)
+		var out := Vector3(cos(a), 0.0, sin(a))
+		var vel := out * randf_range(2.2, 4.4) + Vector3(0, randf_range(1.6, 3.4), 0)
+		var shade := randf_range(0.76, 0.94)
+		_spawn_puff(
+			at + out * 0.26,
+			vel,
+			0.38 + randf() * 0.18,
+			0.18,
+			0.54,
+			0.82,
+			Color(shade * 0.88, shade * 0.72, shade * 0.54, 1.0),
+			0.62,
+			false,
+			-3.2,
+			3.8
+		)
+	for i in 8:
+		var a := i * TAU / 8.0 + randf_range(-0.25, 0.25)
+		var out := Vector3(cos(a), 0.0, sin(a))
+		var vel := out * randf_range(2.6, 5.8) + Vector3(0, randf_range(4.2, 7.6), 0)
+		var c_col := Color("#9e8260") if i % 2 == 0 else Color("#727a82")
+		_spawn_chunk(at + out * 0.22, vel, 0.44 + randf() * 0.20, Vector3.ONE * randf_range(0.11, 0.19), c_col, 0.96, -18.0, 1.2)
+	for i in 5:
+		var a := randf() * TAU
+		var d := Vector3(cos(a) * 0.6, 0.8, sin(a) * 0.6).normalized()
+		_spawn_spark(at + Vector3(0, 0.15, 0), d * randf_range(5.0, 9.0), 0.22, 0.036, 0.26, 0.04, Color("#ffd466"), 0.92, -10.0, 4.2)
+
+
+## Cube Guy's placed block break/expire: tumbling chiseled stone chunks + golden runic sparks + dust.
+func block_shatter(pos: Vector3, col: Color = Color("#e2a93b")) -> void:
+	if not is_inside_tree():
+		return
+	_ensure_meshes()
+	_spawn_flash(pos, 0.22, 1.15, 0.16, Color("#fff0b5"), 0.88)
+	_spawn_ring(pos, Basis.IDENTITY, 0.35, 2.05, 0.22, 0.04, 0.30, Color("#ffd266"), 0.92, 5.5, "ring")
+	var shades: Array[Color] = [col, col.darkened(0.28), Color("#7d858e"), col.lightened(0.12)]
+	for i in 10:
+		var off := Vector3(randf_range(-0.55, 0.55), randf_range(-0.45, 0.55), randf_range(-0.55, 0.55))
+		var out := (off + Vector3(0, 0.35, 0)).normalized()
+		var vel := out * randf_range(3.5, 7.8) + Vector3(0, randf_range(2.2, 5.6), 0)
+		var sz := Vector3(randf_range(0.14, 0.26), randf_range(0.12, 0.24), randf_range(0.14, 0.26))
+		_spawn_chunk(pos + off, vel, 0.48 + randf() * 0.24, sz, shades[i % shades.size()], 0.98, -18.5, 1.0)
+	for i in 8:
+		var d := Vector3(randf_range(-1.0, 1.0), randf_range(-0.3, 1.1), randf_range(-1.0, 1.0)).normalized()
+		_spawn_spark(pos + d * 0.28, d * randf_range(6.0, 12.0), 0.24 + randf() * 0.14, 0.038, 0.30, 0.04,
+			Color("#ffd866") if i % 2 == 0 else Color("#fff4c4"), 0.95, -11.0, 4.0)
+	for i in 5:
+		var a := i * TAU / 5.0 + randf() * 0.4
+		var out := Vector3(cos(a), 0.25, sin(a)).normalized()
+		_spawn_puff(pos + out * 0.35, out * randf_range(1.8, 3.6), 0.42, 0.24, 0.68, 0.85,
+			Color("#d9c29e"), 0.54, false, -1.5, 3.6)
+	_spawn_light(pos, Color("#ffb845"), 3.2, 6.8, 0.20)
+
+
 # ---------- internal spawners ----------
 
 func _register(entry: Dictionary) -> void:
@@ -533,10 +756,10 @@ func _spawn_spark(pos: Vector3, vel: Vector3, life: float, rad: float, len0: flo
 	})
 
 
-func _spawn_ring(pos: Vector3, b: Basis, s0: float, s1: float, thick0: float, thick1: float, life: float, col: Color, alpha: float, spin: float) -> void:
+func _spawn_ring(pos: Vector3, b: Basis, s0: float, s1: float, thick0: float, thick1: float, life: float, col: Color, alpha: float, spin: float, mesh_key := "ring") -> void:
 	var mi := MeshInstance3D.new()
-	mi.mesh = _meshes.ring
-	var m := _mat(col, alpha, true)
+	mi.mesh = _meshes[mesh_key]
+	var m := _mat(col, alpha, true, mesh_key != "ring")
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = pos
@@ -547,6 +770,27 @@ func _spawn_ring(pos: Vector3, b: Basis, s0: float, s1: float, thick0: float, th
 		"kind": "ring", "node": mi, "mat": m, "age": 0.0, "life": life,
 		"s0": s0, "s1": s1, "thick0": thick0, "thick1": thick1,
 		"alpha": alpha, "spin": spin
+	})
+
+
+func _spawn_chunk(pos: Vector3, vel: Vector3, life: float, s_vec: Vector3, col: Color, alpha: float, grav: float, drag: float) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = _meshes.chunk
+	var m := StandardMaterial3D.new()
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(col.r, col.g, col.b, alpha)
+	m.roughness = 0.88
+	m.metallic = 0.08
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = pos
+	mi.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
+	mi.scale = s_vec
+	add_child(mi)
+	var spin_v := Vector3(randf_range(-10.0, 10.0), randf_range(-10.0, 10.0), randf_range(-10.0, 10.0))
+	_register({
+		"kind": "chunk", "node": mi, "mat": m, "age": 0.0, "life": life,
+		"vel": vel, "s_vec": s_vec, "alpha": alpha, "grav": grav, "drag": drag, "spin_v": spin_v
 	})
 
 
@@ -722,6 +966,57 @@ func _ensure_meshes() -> void:
 
 	# Sleek curved crescent ribbon slash mesh in XZ plane centered around -Z (forward)
 	_meshes.arc = _build_crescent_mesh()
+
+	# Crisp hexagonal energy shield ring (XZ plane)
+	_meshes.hex_ring = _build_poly_ring_mesh(6, 0.84, 1.0, 0.14)
+
+	# Faceted stone debris chunk for block shatter & burrow plumes
+	_meshes.chunk = _build_chunk_mesh()
+
+
+func _build_poly_ring_mesh(sides: int, inner_r: float, outer_r: float, half_h: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in sides:
+		var a0 := float(i) / float(sides) * TAU
+		var a1 := float(i + 1) / float(sides) * TAU
+		var o0 := Vector3(cos(a0) * outer_r, 0.0, sin(a0) * outer_r)
+		var o1 := Vector3(cos(a1) * outer_r, 0.0, sin(a1) * outer_r)
+		var i0 := Vector3(cos(a0) * inner_r, 0.0, sin(a0) * inner_r)
+		var i1 := Vector3(cos(a1) * inner_r, 0.0, sin(a1) * inner_r)
+		# Horizontal flat ring face
+		st.add_vertex(o0); st.add_vertex(o1); st.add_vertex(i1)
+		st.add_vertex(o0); st.add_vertex(i1); st.add_vertex(i0)
+		# Vertical outer energy band so it reads cleanly edge-on
+		var top0 := o0 + Vector3(0, half_h, 0)
+		var top1 := o1 + Vector3(0, half_h, 0)
+		var bot0 := o0 - Vector3(0, half_h, 0)
+		var bot1 := o1 - Vector3(0, half_h, 0)
+		st.add_vertex(bot0); st.add_vertex(bot1); st.add_vertex(top1)
+		st.add_vertex(bot0); st.add_vertex(top1); st.add_vertex(top0)
+	return st.commit()
+
+
+func _build_chunk_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top := Vector3(0.08, 0.72, -0.05)
+	var bot := Vector3(-0.06, -0.68, 0.08)
+	var ring: Array[Vector3] = [
+		Vector3(0.68, 0.14, 0.10),
+		Vector3(0.18, -0.08, 0.72),
+		Vector3(-0.62, 0.16, 0.24),
+		Vector3(-0.34, -0.14, -0.64),
+		Vector3(0.42, 0.08, -0.58),
+	]
+	var cnt := ring.size()
+	for i in cnt:
+		var a: Vector3 = ring[i]
+		var b: Vector3 = ring[(i + 1) % cnt]
+		st.add_vertex(top); st.add_vertex(b); st.add_vertex(a)
+		st.add_vertex(bot); st.add_vertex(a); st.add_vertex(b)
+	st.generate_normals()
+	return st.commit()
 
 
 func _build_crescent_mesh() -> ArrayMesh:

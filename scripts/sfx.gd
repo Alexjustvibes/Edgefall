@@ -178,9 +178,11 @@ func end(won: bool, silent := false) -> void:
 
 # ---------- on-demand sound palette (lazy-cached, zero warm-up cost) ----------
 
-## Distinct elemental procedural audio for every Wizard spell (accepts snake_case or display names).
+## Distinct procedural audio for moves & spells across all 6 fighters (accepts snake_case or display names).
 func cast(spell: String, silent := false) -> void:
 	var norm := _norm_spell(spell)
+	var vol_db := -2.5 if (norm == "cube_drop" or norm == "grenade") else -3.5
+	var drive := 1.45 if (norm == "cube_drop" or norm == "grenade") else 1.3
 	var fn := func(buf: PackedFloat32Array) -> void:
 		match norm:
 			"fireball":
@@ -235,10 +237,112 @@ func cast(spell: String, silent := false) -> void:
 				_tone(buf, "warm", 105.0, 42.0, 0.32, 0.52, 0.0, 0.020)
 				_fm(buf, 233.08, 164.81, 1.414, 3.8, 1.2, 0.30, 0.28, 0.015, 0.024)
 				_noise(buf, 0.28, 0.34, "band", 950.0, 320.0, 0.010, 0.028)
+			# --- The Bender ---
+			"stone":
+				# Deep rocky rumble + granite fracture crunch
+				_tone(buf, "warm", 118.0, 34.0, 0.24, 0.64, 0.0, 0.002)
+				_tone(buf, "sine", 74.0, 28.0, 0.30, 0.42, 0.014, 0.006)
+				_noise(buf, 0.075, 0.56, "band", 1400.0, 520.0, 0.0, 0.001)
+				_noise(buf, 0.24, 0.48, "low", 920.0, 140.0, 0.012, 0.008)
+				_fm(buf, 290.0, 115.0, 2.37, 4.2, 0.80, 0.12, 0.24, 0.004, 0.001)
+			"rime":
+				# Sparkling crystalline shatter + icy snap
+				_noise(buf, 0.045, 0.42, "high", 4200.0, 7600.0, 0.0, 0.0005)
+				_fm(buf, 2093.0, 1980.0, 2.76, 2.4, 0.12, 0.18, 0.26, 0.0, 0.001)
+				_fm(buf, 2793.8, 2660.0, 3.17, 1.9, 0.08, 0.16, 0.22, 0.024, 0.001)
+				_tone(buf, "triangle", 3520.0, 3135.9, 0.14, 0.13, 0.042, 0.001)
+				_noise(buf, 0.16, 0.28, "band", 2800.0, 5400.0, 0.005, 0.006)
+			"cinder":
+				# Fiery roar + crackling ember bursts
+				_tone(buf, "warm", 210.0, 62.0, 0.15, 0.46, 0.0, 0.002)
+				_noise(buf, 0.28, 0.56, "band", 480.0, 2400.0, 0.004, 0.018)
+				_noise(buf, 0.30, 0.44, "low", 1300.0, 210.0, 0.0, 0.010)
+				_noise(buf, 0.032, 0.40, "high", 3400.0, 6600.0, 0.018, 0.0005)
+				_noise(buf, 0.028, 0.34, "high", 3800.0, 7000.0, 0.072, 0.0005)
+				_fm(buf, 420.0, 690.0, 2.13, 3.1, 0.70, 0.16, 0.18, 0.008, 0.008)
+			"gust":
+				# Sweeping airy wind vortex whoosh
+				_noise(buf, 0.24, 0.54, "band", 620.0, 3800.0, 0.0, 0.022)
+				_noise(buf, 0.22, 0.36, "band", 2600.0, 720.0, 0.055, 0.024)
+				_noise(buf, 0.18, 0.24, "high", 2400.0, 5200.0, 0.010, 0.016)
+				_tone(buf, "sine", 340.0, 780.0, 0.17, 0.16, 0.008, 0.018)
+			# --- Spider-Guy ---
+			"silk":
+				# Crisp pressurized silk thwip!
+				_tone(buf, "sine", 420.0, 1950.0, 0.038, 0.36, 0.0, 0.0005)
+				_noise(buf, 0.055, 0.58, "high", 2600.0, 6800.0, 0.004, 0.0005)
+				_noise(buf, 0.095, 0.52, "band", 1200.0, 4600.0, 0.006, 0.003)
+				_fm(buf, 1180.0, 480.0, 1.5, 2.6, 0.20, 0.085, 0.26, 0.012, 0.001)
+			"zip":
+				# Taut high-tech silk reel whine & anchor snap
+				_noise(buf, 0.032, 0.48, "high", 3000.0, 6400.0, 0.0, 0.0005)
+				_tone(buf, "warm", 190.0, 95.0, 0.08, 0.28, 0.0, 0.001)
+				_fm(buf, 480.0, 1860.0, 2.0, 2.8, 0.60, 0.22, 0.32, 0.008, 0.006)
+				_tone(buf, "triangle", 760.0, 2240.0, 0.20, 0.18, 0.012, 0.008)
+				_noise(buf, 0.23, 0.44, "band", 950.0, 4800.0, 0.006, 0.012)
+			# --- Master Captain Guy ---
+			"carbine":
+				# Punchy crisp tactical rifle snap + metallic bolt action
+				_noise(buf, 0.032, 0.68, "high", 2200.0, 6400.0, 0.0, 0.0004)
+				_noise(buf, 0.095, 0.56, "band", 1800.0, 360.0, 0.0, 0.0005)
+				_tone(buf, "warm", 220.0, 52.0, 0.085, 0.54, 0.0, 0.0005)
+				_fm(buf, 1650.0, 1280.0, 3.41, 3.2, 0.40, 0.042, 0.22, 0.036, 0.0005)
+				_noise(buf, 0.025, 0.34, "band", 2400.0, 900.0, 0.068, 0.0005)
+			"arc_pistol":
+				# Charged sci-fi plasma bolt zap + sub punch
+				_fm(buf, 2100.0, 260.0, 2.5, 5.2, 0.45, 0.18, 0.42, 0.0, 0.0008)
+				_tone(buf, "pulse", 1320.0, 190.0, 0.16, 0.28, 0.0, 0.001)
+				_tone(buf, "warm", 165.0, 48.0, 0.14, 0.46, 0.004, 0.001)
+				_noise(buf, 0.08, 0.38, "high", 3200.0, 7200.0, 0.0, 0.001)
+			"grenade":
+				# Metallic pin/casing clink + deep explosive blast
+				_fm(buf, 2480.0, 2120.0, 3.73, 2.6, 0.30, 0.055, 0.26, 0.0, 0.0005)
+				_noise(buf, 0.065, 0.62, "high", 2800.0, 900.0, 0.032, 0.0005)
+				_tone(buf, "warm", 140.0, 28.0, 0.36, 0.72, 0.030, 0.001)
+				_noise(buf, 0.38, 0.64, "low", 1600.0, 95.0, 0.034, 0.006)
+				_noise(buf, 0.20, 0.36, "band", 2200.0, 420.0, 0.038, 0.004)
+			"arc_blade":
+				# Resonant electric plasma blade hum-slash
+				_fm(buf, 340.0, 1180.0, 3.02, 4.6, 1.10, 0.22, 0.38, 0.0, 0.004)
+				_tone(buf, "saw", 180.0, 440.0, 0.20, 0.24, 0.005, 0.006)
+				_noise(buf, 0.22, 0.48, "band", 800.0, 4400.0, 0.0, 0.012)
+				_noise(buf, 0.14, 0.32, "high", 3600.0, 7000.0, 0.024, 0.004)
+			# --- Cube Guy ---
+			"cube_place":
+				# Heavy resonant stone block thump-clack
+				_tone(buf, "warm", 155.0, 52.0, 0.12, 0.56, 0.0, 0.001)
+				_fm(buf, 540.0, 290.0, 2.23, 2.8, 0.30, 0.068, 0.34, 0.018, 0.0005)
+				_noise(buf, 0.055, 0.44, "band", 1600.0, 620.0, 0.0, 0.001)
+				_tone(buf, "triangle", 820.0, 410.0, 0.045, 0.20, 0.022, 0.0005)
+			"chip":
+				# Sharp stone chisel strike
+				_fm(buf, 1920.0, 980.0, 3.57, 4.4, 0.50, 0.085, 0.38, 0.0, 0.0004)
+				_noise(buf, 0.042, 0.56, "high", 2800.0, 6600.0, 0.0, 0.0004)
+				_tone(buf, "warm", 240.0, 76.0, 0.09, 0.44, 0.0, 0.001)
+				_noise(buf, 0.095, 0.30, "band", 2200.0, 750.0, 0.016, 0.003)
+			"burrow":
+				# Subterranean seismic dirt & rock rumble
+				_tone(buf, "warm", 86.0, 32.0, 0.34, 0.58, 0.0, 0.014)
+				_noise(buf, 0.34, 0.60, "low", 720.0, 120.0, 0.0, 0.018)
+				_noise(buf, 0.26, 0.40, "band", 380.0, 1250.0, 0.015, 0.020)
+				_tone(buf, "sine", 145.0, 58.0, 0.11, 0.36, 0.15, 0.002)
+			"bounce":
+				# Heavy springy hydraulic/stone launch
+				_tone(buf, "warm", 115.0, 460.0, 0.19, 0.54, 0.0, 0.002)
+				_fm(buf, 220.0, 720.0, 2.0, 2.4, 0.35, 0.18, 0.30, 0.006, 0.004)
+				_noise(buf, 0.13, 0.38, "band", 650.0, 2800.0, 0.0, 0.006)
+				_tone(buf, "sine", 95.0, 42.0, 0.08, 0.36, 0.0, 0.001)
+			"cube_drop":
+				# Massive meteoric stone anvil slam
+				_tone(buf, "warm", 125.0, 24.0, 0.48, 0.80, 0.0, 0.001)
+				_tone(buf, "sine", 68.0, 22.0, 0.52, 0.58, 0.012, 0.004)
+				_fm(buf, 420.0, 140.0, 2.76, 5.0, 0.60, 0.24, 0.36, 0.0, 0.0005)
+				_noise(buf, 0.11, 0.66, "high", 2400.0, 780.0, 0.0, 0.0005)
+				_noise(buf, 0.46, 0.64, "low", 1450.0, 75.0, 0.008, 0.006)
 			_:
 				_fm(buf, 520.0, 980.0, 2.0, 2.4, 0.30, 0.18, 0.30, 0.0, 0.008)
 				_noise(buf, 0.16, 0.28, "band", 900.0, 3000.0, 0.0, 0.014)
-	_play(silent, "cast_" + norm, 0.055, -3.5, 1.3, fn)
+	_play(silent, "cast_" + norm, 0.055, vol_db, drive, fn)
 
 
 ## Solid stone footstep / heavy landing thud.
@@ -297,6 +401,61 @@ func combo_ping(count: int, silent := false) -> void:
 			_tone(buf, "sine", f * 2.0, f * 2.0, 0.20, 0.11, 0.024, 0.004))
 
 
+## Resonant cyan energy shield absorption hum when Master Captain Guy's barrier soaks a hit.
+func barrier_hit(silent := false) -> void:
+	var fn := func(buf: PackedFloat32Array) -> void:
+		_fm(buf, 520.0, 390.0, 2.0, 2.8, 0.40, 0.20, 0.36, 0.0, 0.002)
+		_chord(buf, "sine", [440.0, 659.25, 880.0], 0.19, 0.14, 0.004, 0.004, 0.005)
+		_noise(buf, 0.08, 0.28, "band", 1400.0, 3800.0, 0.0, 0.002)
+		_tone(buf, "warm", 140.0, 68.0, 0.11, 0.32, 0.0, 0.001)
+	_play(silent, "barrier_hit", 0.05, -3.5, 1.2, fn)
+
+
+## Dramatic crystalline-electric shield shatter when Master Captain Guy's barrier breaks.
+func barrier_break(silent := false) -> void:
+	var fn := func(buf: PackedFloat32Array) -> void:
+		_noise(buf, 0.14, 0.62, "high", 3200.0, 7600.0, 0.0, 0.0005)
+		_fm(buf, 2640.0, 1420.0, 2.76, 4.2, 0.40, 0.26, 0.34, 0.0, 0.0005)
+		_fm(buf, 1980.0, 960.0, 3.17, 3.6, 0.30, 0.24, 0.28, 0.028, 0.0008)
+		_fm(buf, 1480.0, 620.0, 2.41, 3.2, 0.20, 0.24, 0.24, 0.058, 0.001)
+		_tone(buf, "saw", 640.0, 95.0, 0.34, 0.28, 0.010, 0.002)
+		_tone(buf, "warm", 150.0, 34.0, 0.32, 0.56, 0.0, 0.001)
+		_noise(buf, 0.28, 0.38, "band", 4400.0, 1100.0, 0.020, 0.006)
+	_play(silent, "barrier_break", 0.02, -2.5, 1.4, fn)
+
+
+## Sharp eerie sixth-sense danger chime for Spider-Guy's Hunch trigger.
+func hunch_ping(silent := false) -> void:
+	var fn := func(buf: PackedFloat32Array) -> void:
+		_fm(buf, 1567.98, 1661.22, 2.414, 2.6, 0.18, 0.22, 0.30, 0.0, 0.0008)
+		_tone(buf, "sine", 2217.46, 2349.32, 0.20, 0.20, 0.012, 0.002)
+		_tone(buf, "triangle", 3135.96, 3135.96, 0.14, 0.10, 0.026, 0.002)
+		_noise(buf, 0.08, 0.18, "high", 4600.0, 7800.0, 0.0, 0.002)
+	_play(silent, "hunch_ping", 0.02, -4.5, 1.1, fn)
+
+
+## Chunky stone block placement thump-click for Cube Guy's blocks.
+func block_place(silent := false) -> void:
+	var fn := func(buf: PackedFloat32Array) -> void:
+		_tone(buf, "warm", 150.0, 50.0, 0.12, 0.56, 0.0, 0.001)
+		_fm(buf, 580.0, 310.0, 2.23, 2.6, 0.25, 0.065, 0.34, 0.015, 0.0005)
+		_noise(buf, 0.05, 0.42, "band", 1700.0, 650.0, 0.0, 0.001)
+		_tone(buf, "triangle", 920.0, 480.0, 0.04, 0.18, 0.018, 0.0005)
+	_play(silent, "block_place", 0.06, -3.5, 1.25, fn)
+
+
+## Crumbling stone block shatter burst when a placed block is destroyed.
+func block_break(silent := false) -> void:
+	var fn := func(buf: PackedFloat32Array) -> void:
+		_noise(buf, 0.055, 0.62, "high", 2600.0, 6400.0, 0.0, 0.0005)
+		_tone(buf, "warm", 135.0, 38.0, 0.18, 0.56, 0.0, 0.001)
+		_fm(buf, 680.0, 320.0, 2.71, 3.4, 0.40, 0.075, 0.30, 0.008, 0.0005)
+		_fm(buf, 520.0, 240.0, 2.39, 3.0, 0.30, 0.070, 0.24, 0.044, 0.0005)
+		_fm(buf, 410.0, 190.0, 2.57, 2.6, 0.30, 0.065, 0.18, 0.082, 0.0005)
+		_noise(buf, 0.24, 0.46, "low", 1400.0, 180.0, 0.010, 0.004)
+	_play(silent, "block_break", 0.06, -3.0, 1.35, fn)
+
+
 # ---------- procedural battle groove & mute controls ----------
 
 ## Toggle the optional low-volume procedural retro-fantasy battle synth loop.
@@ -347,7 +506,50 @@ func _norm_spell(spell: String) -> String:
 	s = s.strip_edges().replace("-", "_").replace(" ", "_")
 	while s.contains("__"):
 		s = s.replace("__", "_")
-	return s.trim_suffix("_")
+	s = s.trim_suffix("_")
+	# Preserve exact Wizard-Ranger spell keys first
+	match s:
+		"fireball", "icicles", "arcane_pop", "mana_burst", "mana_shot", "rippling_fire":
+			return s
+		"water_stream", "thunder_ball", "magic_missile", "blast_off", "grasping_hand":
+			return s
+	# Cube Guy (check specific compound names before generic keywords)
+	if s.contains("cube_drop") or s.contains("orbital") or s.contains("meteor") or s.contains("comet"):
+		return "cube_drop"
+	if s.contains("chip") or s.contains("dig"):
+		return "chip"
+	if s.contains("burrow"):
+		return "burrow"
+	if s.contains("bounce"):
+		return "bounce"
+	if s.contains("slab") or s.contains("stair") or s.contains("block") or s.contains("cube"):
+		return "cube_place"
+	# Master Captain Guy
+	if s.contains("arc_blade") or s.contains("blade"):
+		return "arc_blade"
+	if s.contains("arc_pistol") or s.contains("arc_shot") or s.contains("pistol"):
+		return "arc_pistol"
+	if s.contains("carbine") or s.contains("burst") or s.contains("stock"):
+		return "carbine"
+	if s.contains("grenade") or s.contains("frag") or s.contains("cling"):
+		return "grenade"
+	if s.contains("thrust"):
+		return "blast_off"
+	# Spider-Guy
+	if s.contains("silk") or s.contains("web") or s.contains("snare") or s.contains("reel") or s.contains("tripline"):
+		return "silk"
+	if s.contains("zip") or s.contains("tether") or s.contains("swing"):
+		return "zip"
+	# The Bender (check rime before root so RIME ROOT -> rime)
+	if s.contains("rime") or s.contains("ice") or s.contains("frost") or s.contains("sleet"):
+		return "rime"
+	if s.contains("cinder") or s.contains("sear") or s.contains("scorch") or s.contains("ember"):
+		return "cinder"
+	if s.contains("gust") or s.contains("gale") or s.contains("wind") or s.contains("updraft") or s.contains("kick"):
+		return "gust"
+	if s.contains("stone") or s.contains("quarry") or s.contains("pillar") or s.contains("earth") or s.contains("root") or s.contains("brick") or s.contains("ground_pound") or s.contains("shockwave"):
+		return "stone"
+	return s
 
 
 # ---------- voice playback & synthesis ----------

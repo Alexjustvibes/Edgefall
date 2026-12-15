@@ -56,6 +56,12 @@ var _fighter_card: PanelContainer
 var _results_card: PanelContainer
 var _keys_card: PanelContainer
 var _last_card_accent := Color.TRANSPARENT
+var _matchup_bar: Label
+var bot_pick := "hammer"           # "hammer" | "wizard" | "bender" | "spiderguy" | "captain" | "cube" | "random"
+var theme_idx := 0                 # index into World.THEMES
+var _burrow_clock := 0.0
+var _last_block_count := 0
+var _prev_bot_barrier := 0.0
 
 # HUD
 var hud: Node                      # P1's HUD (main screen in bot mode, top half in split screen)
@@ -132,6 +138,19 @@ func _ready() -> void:
 	player.spell_cast.connect(func(spell_name: String) -> void: sfx.cast(spell_name))
 	player.thrown_grab.connect(func() -> void: sfx.throw_sfx())
 	player.swing_active.connect(func(kind: String, dir_name: String) -> void: _spawn_swing_arc(player, kind, dir_name))
+	player.hunch_triggered.connect(func() -> void:
+		sfx.hunch_ping()
+		if vfx:
+			vfx.hunch_flash(player.b.pos + Vector3(0, 1.0, 0)))
+	player.barrier_changed.connect(func(broken: bool) -> void:
+		if broken:
+			sfx.barrier_break()
+			if vfx:
+				vfx.barrier_break(player.b.pos + Vector3(0, 1.05, 0))
+		else:
+			sfx.barrier_hit()
+			if vfx:
+				vfx.barrier_hit(player.b.pos + Vector3(0, 1.05, 0)))
 
 	var args := OS.get_cmdline_user_args()
 	var fi := args.find("--fighter")
@@ -139,7 +158,15 @@ func _ready() -> void:
 		player.set_fighter(args[fi + 1])
 	var bf := args.find("--bot-fighter")              # dev: the bot plays "wizard", "bender", "spiderguy", "captain" or "cube"
 	if bf >= 0 and bf + 1 < args.size():
-		bot.set_fighter(args[bf + 1])
+		bot_pick = args[bf + 1]
+		if bot_pick in Fighters.ORDER:
+			bot.set_fighter(bot_pick)
+	var ti := args.find("--theme")
+	if ti >= 0 and ti + 1 < args.size():
+		var idx := World.THEMES.find(args[ti + 1])
+		if idx >= 0:
+			theme_idx = idx
+			World.apply_theme(self, World.THEMES[theme_idx])
 	var i := args.find("--screenshot")
 	if i >= 0 and i + 1 < args.size():
 		_shot_path = args[i + 1]
@@ -205,6 +232,19 @@ func _ensure_player2() -> void:
 	player2.spell_cast.connect(func(spell_name: String) -> void: sfx.cast(spell_name))
 	player2.thrown_grab.connect(func() -> void: sfx.throw_sfx())
 	player2.swing_active.connect(func(kind: String, dir_name: String) -> void: _spawn_swing_arc(player2, kind, dir_name))
+	player2.hunch_triggered.connect(func() -> void:
+		sfx.hunch_ping()
+		if vfx:
+			vfx.hunch_flash(player2.b.pos + Vector3(0, 1.0, 0)))
+	player2.barrier_changed.connect(func(broken: bool) -> void:
+		if broken:
+			sfx.barrier_break()
+			if vfx:
+				vfx.barrier_break(player2.b.pos + Vector3(0, 1.05, 0))
+		else:
+			sfx.barrier_hit()
+			if vfx:
+				vfx.barrier_hit(player2.b.pos + Vector3(0, 1.05, 0)))
 	for pair: Array in [[player, L_P1_BODY], [player2, L_P2_BODY]]:
 		var av: Node3D = AvatarScript.new()
 		add_child(av)
@@ -289,6 +329,8 @@ func _set_state(s: String) -> void:
 
 
 func start_match() -> void:
+	if mode == "bot" and bot_pick == "random":
+		bot.set_fighter(Fighters.ORDER[randi() % Fighters.ORDER.size()])
 	_reset_fighters()
 	stats = {"hits": 0, "dealt": 0.0, "kos": 0, "max_kb": 0.0, "time": 0.0}
 	stats2 = {"hits": 0, "dealt": 0.0, "kos": 0, "max_kb": 0.0, "time": 0.0}
@@ -299,6 +341,8 @@ func start_match() -> void:
 	_combo_t = 0.0
 	_combo2 = 0
 	_combo2_t = 0.0
+	_last_block_count = 0
+	_prev_bot_barrier = bot.b.barrier if bot.b.armored else 0.0
 	projectiles.clear()
 	if vfx:
 		vfx.clear()
@@ -442,7 +486,7 @@ func _spawn_swing_arc(p: Node, kind: String, dir_name: String) -> void:
 	var right := basis * Vector3(1, 0, 0)
 	var up := basis * Vector3(0, 1, 0)
 	var eye: Vector3 = p.b.pos + Vector3(0, Tune.EYE - 0.12, 0)
-	vfx.swing_arc(eye, fwd, right, up, dir_name, Combat.is_special(kind), p.fighter == "wizard")
+	vfx.swing_arc(eye, fwd, right, up, dir_name, Combat.is_special(kind), p.fighter == "wizard", p.fighter)
 
 
 func _register_combo(p1_attacked: bool, move_name: String, dmg: float, kb: float) -> void:
@@ -606,8 +650,27 @@ func _impact(kb: float, special: bool, on_you: bool) -> void:
 	sfx.hit(kb, special, on_you)
 
 
-## Smoke & plasma trails behind launched fighters + floating Wizard arcane motes.
+## Smoke & plasma trails behind launched fighters + floating Wizard motes + Cube Guy burrow plumes & block SFX.
 func _update_trails(dt: float) -> void:
+	var bcount: int = projectiles.blocks.size() if projectiles else 0
+	if bcount > _last_block_count:
+		sfx.block_place()
+	elif bcount < _last_block_count and state == "fight":
+		sfx.block_break()
+	_last_block_count = bcount
+	if mode == "bot" and bot and bot.b.armored:
+		if _prev_bot_barrier > 0.0 and bot.b.barrier < _prev_bot_barrier - 0.1:
+			if bot.b.barrier <= 0.01:
+				sfx.barrier_break()
+				if vfx:
+					vfx.barrier_break(bot.b.pos + Vector3(0, 1.05, 0))
+			else:
+				sfx.barrier_hit()
+				if vfx:
+					vfx.barrier_hit(bot.b.pos + Vector3(0, 1.05, 0))
+		_prev_bot_barrier = bot.b.barrier
+	else:
+		_prev_bot_barrier = 0.0
 	if not vfx:
 		return
 	var bodies: Array = [player.b, player2.b] if mode == "versus" else [player.b, bot.b]
@@ -616,6 +679,12 @@ func _update_trails(dt: float) -> void:
 		vfx.float_tick(player.b.pos, dt)
 	if mode == "versus" and player2 and player2.fighter == "wizard" and player2.b.floating:
 		vfx.float_tick(player2.b.pos, dt)
+	_burrow_clock -= dt
+	if _burrow_clock <= 0.0:
+		for tb: Body in bodies:
+			if tb.burrow_t > 0.0 and not tb.burrow_air:
+				vfx.burrow_plume(tb.pos)
+				_burrow_clock = 0.055
 
 
 # ---------- overlay: title, pause and results screens ----------
@@ -707,6 +776,9 @@ func _build_overlay() -> void:
 	fighter_blurb = HudScript.label(15, Color(0.91, 0.94, 1.0, 0.88), 2)
 	fighter_blurb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	fig_col.add_child(fighter_blurb)
+	_matchup_bar = HudScript.label(14, Color("#9fdcff"), 3)
+	_matchup_bar.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	fig_col.add_child(_matchup_bar)
 
 	prompt_label = HudScript.label(22, GOLD, 5)
 	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -783,17 +855,20 @@ func _update_overlay() -> void:
 		if versus:
 			fighter_label.text = "P1 ◀ %s ▶        P2 ◀ %s ▶" % [Fighters.INFO[player.fighter].name, Fighters.INFO[player2.fighter].name]
 			fighter_blurb.text = "P1 (keyboard + mouse, top): ← → or A / D        P2 (controller, bottom): D-pad ← →"
+			_matchup_bar.text = "ARENA: %s  (T to change sky)" % World.THEME_NAMES[World.THEMES[theme_idx]]
 		else:
 			fighter_label.text = "◀   %s   ▶" % Fighters.INFO[player.fighter].name
 			fighter_blurb.text = Fighters.INFO[player.fighter].blurb + "\n(← → or A / D or the D-pad to switch fighter)"
-		var fig_accent := Color("#c9a6ff") if (not versus and player.fighter == "wizard") else GOLD
+			var rival_name: String = "RANDOM" if bot_pick == "random" else Fighters.INFO[bot_pick].name
+			_matchup_bar.text = "RIVAL BOT: %s  (Q / E)    ·    ARENA: %s  (T)" % [rival_name, World.THEME_NAMES[World.THEMES[theme_idx]]]
+		var fig_accent: Color = GOLD if versus else HudScript.fighter_accent(player.fighter)
 		fighter_label.add_theme_color_override("font_color", fig_accent)
 	var card_accent := GOLD
 	if state == "menu":
 		title_label.text = "EDGEFALL"
 		title_label.add_theme_color_override("font_color", INK)
 		title_label.add_theme_color_override("font_shadow_color", Color("#2a548f"))
-		card_accent = Color("#c9a6ff") if player.fighter == "wizard" else GOLD
+		card_accent = HudScript.fighter_accent(player.fighter)
 		prompt_label.text = "Click, Enter, or press A to fight"
 	elif state == "over":
 		if versus:
@@ -835,6 +910,26 @@ func pick_fighter(step: int, who: Node = null) -> void:
 	sfx.ui_move()
 
 
+func pick_bot_fighter(step: int) -> void:
+	var pool: Array[String] = []
+	for f: String in Fighters.ORDER:
+		pool.append(f)
+	pool.append("random")
+	var i := pool.find(bot_pick)
+	if i < 0:
+		i = 0
+	bot_pick = pool[(i + step + pool.size()) % pool.size()]
+	if bot_pick != "random":
+		bot.set_fighter(bot_pick)
+	sfx.ui_move()
+
+
+func cycle_theme(step := 1) -> void:
+	theme_idx = (theme_idx + step + World.THEMES.size()) % World.THEMES.size()
+	World.apply_theme(self, World.THEMES[theme_idx])
+	sfx.ui_confirm()
+
+
 func _toggle_mode() -> void:
 	if set_mode("bot" if mode == "versus" else "versus"):
 		sfx.ui_confirm()
@@ -860,6 +955,13 @@ func _unhandled_input(e: InputEvent) -> void:
 			var bt := pad_btn.button_index if pad_btn else JOY_BUTTON_INVALID
 			if kc in [KEY_UP, KEY_DOWN, KEY_W, KEY_S] or bt in [JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN]:
 				_toggle_mode()
+				return
+			if kc == KEY_T or bt == JOY_BUTTON_Y:
+				cycle_theme(1)
+				return
+			if mode == "bot" and (kc in [KEY_Q, KEY_BRACKETLEFT, KEY_E, KEY_BRACKETRIGHT] or bt in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]):
+				var step := -1 if (kc in [KEY_Q, KEY_BRACKETLEFT] or bt == JOY_BUTTON_LEFT_SHOULDER) else 1
+				pick_bot_fighter(step)
 				return
 			if mode == "versus":
 				if kc in [KEY_LEFT, KEY_A] or kc in [KEY_RIGHT, KEY_D]:
