@@ -11,6 +11,7 @@ const SfxScript := preload("res://scripts/sfx.gd")
 const ProjectilesScript := preload("res://scripts/projectiles.gd")
 const HudScript := preload("res://scripts/hud.gd")
 const AvatarScript := preload("res://scripts/avatar.gd")
+const VfxScript := preload("res://scripts/vfx.gd")
 
 const GOLD := Color("#ffcf4a")
 const INK := Color("#e8eefc")
@@ -28,6 +29,7 @@ var player2: Node3D                # P2 (split screen only)
 var bot: Node3D
 var sfx: Node
 var projectiles: Node3D
+var vfx: Node3D
 var avatars: Array = []            # [P1's body, P2's body] (split screen only)
 
 # match state, same shape as the prototype's `M`
@@ -40,11 +42,20 @@ var won := false
 var winner := 0                    # split screen: 1 or 2
 var live := false                  # playing (not on a menu, results or pause screen)
 
-# juice
+# juice & combo tracking
 var hit_stop := 0.0
-var _puffs: Array = []
-var _puff_clock := 0.0
-var _puff_mesh: SphereMesh
+var _combo := 0
+var _combo_t := 0.0
+var _combo2 := 0
+var _combo2_t := 0.0
+var _bot_last_pos := Vector3.ZERO
+var _overlay_card: PanelContainer
+var _subtitle_label: Label
+var _mode_card: PanelContainer
+var _fighter_card: PanelContainer
+var _results_card: PanelContainer
+var _keys_card: PanelContainer
+var _last_card_accent := Color.TRANSPARENT
 
 # HUD
 var hud: Node                      # P1's HUD (main screen in bot mode, top half in split screen)
@@ -88,13 +99,10 @@ func _ready() -> void:
 	projectiles = ProjectilesScript.new()
 	projectiles.platforms = player.platforms
 	add_child(projectiles)
+	vfx = VfxScript.new()
+	add_child(vfx)
 	player.projectiles = projectiles
 	bot.projectiles = projectiles
-	_puff_mesh = SphereMesh.new()
-	_puff_mesh.radius = 0.25
-	_puff_mesh.height = 0.5
-	_puff_mesh.radial_segments = 8
-	_puff_mesh.rings = 6
 	_main_hud_layer = CanvasLayer.new()
 	add_child(_main_hud_layer)
 	hud = HudScript.new()
@@ -115,7 +123,15 @@ func _ready() -> void:
 	projectiles.grabbed.connect(_on_grabbed)
 	bot.hit_player.connect(_on_bot_hit)
 	player.swung.connect(func(special: bool) -> void: sfx.swing(special))
-	player.jumped.connect(func(air: bool) -> void: sfx.jump(air))
+	player.jumped.connect(func(air: bool) -> void:
+		sfx.jump(air)
+		vfx.jump_ring(player.b.pos, air))
+	player.landed.connect(func(strength: float) -> void:
+		sfx.land(strength > 14.0)
+		vfx.land_dust(player.b.pos, clampf(strength / 14.0, 0.55, 1.8)))
+	player.spell_cast.connect(func(spell_name: String) -> void: sfx.cast(spell_name))
+	player.thrown_grab.connect(func() -> void: sfx.throw_sfx())
+	player.swing_active.connect(func(kind: String, dir_name: String) -> void: _spawn_swing_arc(player, kind, dir_name))
 
 	var args := OS.get_cmdline_user_args()
 	var fi := args.find("--fighter")
@@ -180,7 +196,15 @@ func _ensure_player2() -> void:
 	player2.rang_out.connect(_on_ring_out_p2)
 	player2.hit_landed.connect(_on_p2_hit)
 	player2.swung.connect(func(special: bool) -> void: sfx.swing(special))
-	player2.jumped.connect(func(air: bool) -> void: sfx.jump(air))
+	player2.jumped.connect(func(air: bool) -> void:
+		sfx.jump(air)
+		vfx.jump_ring(player2.b.pos, air))
+	player2.landed.connect(func(strength: float) -> void:
+		sfx.land(strength > 14.0)
+		vfx.land_dust(player2.b.pos, clampf(strength / 14.0, 0.55, 1.8)))
+	player2.spell_cast.connect(func(spell_name: String) -> void: sfx.cast(spell_name))
+	player2.thrown_grab.connect(func() -> void: sfx.throw_sfx())
+	player2.swing_active.connect(func(kind: String, dir_name: String) -> void: _spawn_swing_arc(player2, kind, dir_name))
 	for pair: Array in [[player, L_P1_BODY], [player2, L_P2_BODY]]:
 		var av: Node3D = AvatarScript.new()
 		add_child(av)
@@ -271,7 +295,13 @@ func start_match() -> void:
 	countdown_t = 3.0
 	last_beep = 4
 	hit_stop = 0.0
+	_combo = 0
+	_combo_t = 0.0
+	_combo2 = 0
+	_combo2_t = 0.0
 	projectiles.clear()
+	if vfx:
+		vfx.clear()
 	bot.aware = player.fighter != "hammer"     # the bot reads spells only when there are spells to read
 	_set_state("countdown")
 
@@ -325,6 +355,7 @@ func end_match(player_won: bool) -> void:
 	won = player_won
 	winner = 1 if player_won else 2
 	_set_state("over")
+	sfx.set_music(false)
 	sfx.end(won if mode == "bot" else true)
 	if mode == "versus":
 		flash("PLAYER %d WINS!" % winner)
@@ -348,6 +379,7 @@ func _update_match(dt: float) -> void:
 			_set_state("fight")
 			flash("FIGHT!")
 			sfx.beep(true)
+			sfx.set_music(true)
 	elif state == "fight":
 		stats.time += dt
 
@@ -356,7 +388,11 @@ func _update_match(dt: float) -> void:
 
 func _on_ring_out() -> void:                       # P1 lost a stock
 	sfx.ko()
-	player.shake(0.5)
+	player.shake(0.55)
+	if vfx:
+		vfx.ko_explosion(player.last_ko_pos)
+	_combo = 0
+	_combo_t = 0.0
 	if mode == "versus":
 		stats2.kos += 1
 		if player.b.stocks <= 0:
@@ -373,7 +409,11 @@ func _on_ring_out() -> void:                       # P1 lost a stock
 
 func _on_ring_out_p2() -> void:                    # P2 lost a stock
 	sfx.ko()
-	player2.shake(0.5)
+	player2.shake(0.55)
+	if vfx:
+		vfx.ko_explosion(player2.last_ko_pos)
+	_combo2 = 0
+	_combo2_t = 0.0
 	stats.kos += 1
 	if player2.b.stocks <= 0:
 		end_match(true)
@@ -385,47 +425,90 @@ func _on_ring_out_p2() -> void:                    # P2 lost a stock
 func _on_bot_ko() -> void:
 	stats.kos += 1
 	sfx.ko()
-	player.shake(0.35)
+	player.shake(0.4)
+	if vfx:
+		vfx.ko_explosion(_bot_last_pos)
 	if bot.b.stocks <= 0:
 		end_match(true)
 	else:
 		flash("KO!")
 
 
-func _on_player_hit(kb: float, special: bool, _move: String) -> void:   # P1's melee landed
+func _spawn_swing_arc(p: Node, kind: String, dir_name: String) -> void:
+	if not vfx:
+		return
+	var basis := Basis.from_euler(Vector3(p.pitch, p.yaw, 0.0))
+	var fwd := basis * Vector3(0, 0, -1)
+	var right := basis * Vector3(1, 0, 0)
+	var up := basis * Vector3(0, 1, 0)
+	var eye: Vector3 = p.b.pos + Vector3(0, Tune.EYE - 0.12, 0)
+	vfx.swing_arc(eye, fwd, right, up, dir_name, Combat.is_special(kind), p.fighter == "wizard")
+
+
+func _register_combo(p1_attacked: bool, move_name: String, dmg: float, kb: float) -> void:
+	if p1_attacked:
+		_combo = _combo + 1 if _combo_t > 0.0 else 1
+		_combo_t = 2.6
+		hud.register_hit(_combo, move_name, dmg, kb)
+		if _combo >= 2:
+			sfx.combo_ping(_combo)
+	else:
+		_combo2 = _combo2 + 1 if _combo2_t > 0.0 else 1
+		_combo2_t = 2.6
+		if hud2:
+			hud2.register_hit(_combo2, move_name, dmg, kb)
+		if _combo2 >= 2:
+			sfx.combo_ping(_combo2)
+
+
+func _on_player_hit(kb: float, special: bool, move_name: String) -> void:   # P1's melee landed
+	var dmg: float = Combat.move(player.fighter, player.swing.kind, player.swing.dir).dmg
 	stats.hits += 1
 	stats.max_kb = maxf(stats.max_kb, kb)
-	stats.dealt += Combat.move(player.fighter, player.swing.kind, player.swing.dir).dmg
+	stats.dealt += dmg
 	if mode == "versus":
+		if vfx:
+			vfx.hit_burst(player2.b.pos + Vector3(0, 1.05, 0), player2.b.vel, kb, special, dmg)
+		_register_combo(true, move_name, dmg, kb)
 		_versus_hit(player2, player, kb, special)
 		return
 	bot.flash(special)
 	bot.update_label()
+	if vfx:
+		vfx.hit_burst(bot.b.pos + Vector3(0, 1.05, 0), bot.b.vel, kb, special, dmg)
+	_register_combo(true, move_name, dmg, kb)
 	_impact(kb, special, false)
 
 
-func _on_p2_hit(kb: float, special: bool, _move: String) -> void:       # P2's melee landed
+func _on_p2_hit(kb: float, special: bool, move_name: String) -> void:       # P2's melee landed
+	var dmg: float = Combat.move(player2.fighter, player2.swing.kind, player2.swing.dir).dmg
 	stats2.hits += 1
 	stats2.max_kb = maxf(stats2.max_kb, kb)
-	stats2.dealt += Combat.move(player2.fighter, player2.swing.kind, player2.swing.dir).dmg
+	stats2.dealt += dmg
+	if vfx:
+		vfx.hit_burst(player.b.pos + Vector3(0, 1.05, 0), player.b.vel, kb, special, dmg)
+	_register_combo(false, move_name, dmg, kb)
 	_versus_hit(player, player2, kb, special)
 
 
 ## A spell connected (bot mode). If the bot is playing a spell-casting kit, its spells can hit you too.
-func _on_spell_hit(kb: float, special: bool, dmg: float, _move: String) -> void:
+func _on_spell_hit(kb: float, special: bool, dmg: float, move_name: String) -> void:
 	if mode == "versus":
 		return                                     # split screen uses _on_spell_struck (it knows who got hit)
 	if bot.fighter != "hammer":
 		return                                     # a kit bot casts too: _on_spell_struck tells whose spell hit whom
-	_spell_on_bot(kb, special, dmg)
+	_spell_on_bot(kb, special, dmg, move_name)
 
 
-func _spell_on_bot(kb: float, special: bool, dmg: float) -> void:
+func _spell_on_bot(kb: float, special: bool, dmg: float, move_name := "SPELL") -> void:
 	bot.flash(special)
 	bot.update_label()
 	stats.hits += 1
 	stats.max_kb = maxf(stats.max_kb, kb)
 	stats.dealt += dmg
+	if vfx:
+		vfx.hit_burst(bot.b.pos + Vector3(0, 1.05, 0), bot.b.vel, kb, special, dmg)
+	_register_combo(true, move_name, dmg, kb)
 	_impact(kb, special, false)
 
 
@@ -443,21 +526,30 @@ func _on_spell_struck(target: Body, kb: float, special: bool, dmg: float) -> voi
 	st.hits += 1
 	st.max_kb = maxf(st.max_kb, kb)
 	st.dealt += dmg
+	if vfx:
+		vfx.hit_burst(target.pos + Vector3(0, 1.05, 0), target.vel, kb, special, dmg)
+	_register_combo(attacker == player, "SPELL", dmg, kb)
 	_versus_hit(victim, attacker, kb, special)
 
 
 func _on_grabbed(target: Body) -> void:
-	sfx.hit(4.0, true, false)
+	sfx.grab()
+	if vfx:
+		vfx.grab_pulse(target.pos + Vector3(0, 1.0, 0))
 	if mode == "versus":
 		var victim: Node = player if target == player.b else player2
 		avatars[0 if victim == player else 1].flash(true)
 		return
 	bot.flash(true)
-	player.shake(0.05)
+	player.shake(0.06)
 
 
 func _on_bot_hit(kb: float, special: bool) -> void:
+	_combo = 0
+	_combo_t = 0.0
 	hud.hurt_flash(special)
+	if vfx:
+		vfx.hit_burst(player.b.pos + Vector3(0, 1.0, 0), player.b.vel, kb, special, 0.0)
 	_impact(kb, special, true)
 
 
@@ -488,6 +580,8 @@ func _physics_process(dt: float) -> void:
 		else:
 			bot._prev_pos = bot.b.pos
 	elif live and state == "fight":
+		if not versus:
+			_bot_last_pos = bot.b.pos
 		player.physics_tick(dt)
 		if versus:
 			player2.physics_tick(dt)
@@ -512,37 +606,16 @@ func _impact(kb: float, special: bool, on_you: bool) -> void:
 	sfx.hit(kb, special, on_you)
 
 
-## Smoke trail behind a launched fighter, orange on really hard launches.
+## Smoke & plasma trails behind launched fighters + floating Wizard arcane motes.
 func _update_trails(dt: float) -> void:
-	_puff_clock -= dt
-	var bodies: Array = [player.b, player2.b] if mode == "versus" else [bot.b]
-	for tb: Body in bodies:
-		var sp: float = tb.vel.length()
-		if sp > 13.0 and _puff_clock <= 0.0 and tb.hitstun > 0.0:
-			var m := MeshInstance3D.new()
-			m.mesh = _puff_mesh
-			var pm := StandardMaterial3D.new()
-			pm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			pm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			pm.albedo_color = Color("#ffb347") if sp > 24.0 else Color.WHITE
-			pm.albedo_color.a = 0.7
-			m.material_override = pm
-			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			m.position = tb.pos + Vector3(0, 1, 0)
-			add_child(m)
-			_puffs.append({"m": m, "life": 0.5})
-	if _puff_clock <= 0.0:
-		_puff_clock = 0.03
-	for i in range(_puffs.size() - 1, -1, -1):
-		var p: Dictionary = _puffs[i]
-		p.life -= dt
-		var mi: MeshInstance3D = p.m
-		var mat := mi.material_override as StandardMaterial3D
-		mat.albedo_color.a = maxf(0.0, p.life / 0.5) * 0.7
-		mi.scale = Vector3.ONE * (1.0 + (0.5 - p.life) * 3.0)
-		if p.life <= 0.0:
-			mi.queue_free()
-			_puffs.remove_at(i)
+	if not vfx:
+		return
+	var bodies: Array = [player.b, player2.b] if mode == "versus" else [player.b, bot.b]
+	vfx.trail_tick(dt, bodies)
+	if player.fighter == "wizard" and player.b.floating:
+		vfx.float_tick(player.b.pos, dt)
+	if mode == "versus" and player2 and player2.fighter == "wizard" and player2.b.floating:
+		vfx.float_tick(player2.b.pos, dt)
 
 
 # ---------- overlay: title, pause and results screens ----------
@@ -551,12 +624,11 @@ func _build_overlay() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 10                                # above both split-screen halves
 	add_child(layer)
-	debug_label = HudScript.label(16, Color(1, 1, 1, 0.75))
-	debug_label.position = Vector2(14, 10)
-	debug_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
+	debug_label = HudScript.label(13, Color(0.86, 0.91, 1.0, 0.72), 3)
+	debug_label.position = Vector2(16, 12)
 	layer.add_child(debug_label)
 	overlay = ColorRect.new()
-	overlay.color = Color(8 / 255.0, 12 / 255.0, 22 / 255.0, 0.72)
+	overlay.color = Color(0.02, 0.04, 0.09, 0.68)
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(overlay)
@@ -564,42 +636,98 @@ func _build_overlay() -> void:
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(center)
+	_overlay_card = PanelContainer.new()
+	_overlay_card.custom_minimum_size = Vector2(720, 0)
+	_overlay_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	HudScript.style_title_card(_overlay_card, GOLD)
+	center.add_child(_overlay_card)
 	var col := VBoxContainer.new()
 	col.alignment = BoxContainer.ALIGNMENT_CENTER
-	col.add_theme_constant_override("separation", 10)
-	center.add_child(col)
-	title_label = HudScript.label(64, INK)
+	col.add_theme_constant_override("separation", 14)
+	_overlay_card.add_child(col)
+	title_label = HudScript.label(70, INK, 8)
 	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_label.add_theme_color_override("font_shadow_color", Color(0.04, 0.08, 0.18, 0.85))
+	title_label.add_theme_constant_override("shadow_offset_y", 5)
 	col.add_child(title_label)
+	_subtitle_label = HudScript.label(14, Color("#9fdcff"), 3)
+	_subtitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_subtitle_label.text = "FIRST-PERSON SKY-CITADEL PLATFORM FIGHTER"
+	col.add_child(_subtitle_label)
+
+	_results_card = PanelContainer.new()
+	_results_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var res_sb: StyleBoxFlat = HudScript.make_panel_style(Color(0.03, 0.05, 0.11, 0.85), Color(GOLD.r, GOLD.g, GOLD.b, 0.42), 12, 1, 10)
+	res_sb.content_margin_left = 26
+	res_sb.content_margin_right = 26
+	res_sb.content_margin_top = 14
+	res_sb.content_margin_bottom = 14
+	_results_card.add_theme_stylebox_override("panel", res_sb)
+	col.add_child(_results_card)
 	results_box = VBoxContainer.new()
 	results_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	col.add_child(results_box)
+	_results_card.add_child(results_box)
 	results_grid = GridContainer.new()
 	results_grid.columns = 2
-	results_grid.add_theme_constant_override("h_separation", 40)
+	results_grid.add_theme_constant_override("h_separation", 48)
+	results_grid.add_theme_constant_override("v_separation", 6)
 	var grid_center := CenterContainer.new()
 	grid_center.add_child(results_grid)
 	results_box.add_child(grid_center)
-	prompt_label = HudScript.label(20, INK)
+
+	_mode_card = PanelContainer.new()
+	_mode_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var mode_sb: StyleBoxFlat = HudScript.make_panel_style(Color(0.05, 0.09, 0.18, 0.82), Color(0.55, 0.78, 1.0, 0.45), 10, 1, 6)
+	mode_sb.content_margin_left = 20
+	mode_sb.content_margin_right = 20
+	mode_sb.content_margin_top = 8
+	mode_sb.content_margin_bottom = 8
+	_mode_card.add_theme_stylebox_override("panel", mode_sb)
+	col.add_child(_mode_card)
+	mode_label = HudScript.label(18, Color("#9fdcff"), 3)     # ◀ VS BOT ▶ / ◀ 2 PLAYERS ▶
+	mode_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mode_card.add_child(mode_label)
+
+	_fighter_card = PanelContainer.new()
+	_fighter_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var fig_sb: StyleBoxFlat = HudScript.make_panel_style(Color(0.06, 0.08, 0.16, 0.88), Color(GOLD.r, GOLD.g, GOLD.b, 0.55), 12, 2, 10)
+	fig_sb.content_margin_left = 24
+	fig_sb.content_margin_right = 24
+	fig_sb.content_margin_top = 12
+	fig_sb.content_margin_bottom = 12
+	_fighter_card.add_theme_stylebox_override("panel", fig_sb)
+	col.add_child(_fighter_card)
+	var fig_col := VBoxContainer.new()
+	fig_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	fig_col.add_theme_constant_override("separation", 6)
+	_fighter_card.add_child(fig_col)
+	fighter_label = HudScript.label(28, GOLD, 5)               # fighter picker: ◀ HAMMER ▶
+	fighter_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	fig_col.add_child(fighter_label)
+	fighter_blurb = HudScript.label(15, Color(0.91, 0.94, 1.0, 0.88), 2)
+	fighter_blurb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	fig_col.add_child(fighter_blurb)
+
+	prompt_label = HudScript.label(22, GOLD, 5)
 	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(prompt_label)
-	mode_label = HudScript.label(20, Color("#9fdcff"))     # ◀ VS BOT ▶ / ◀ 2 PLAYERS ▶
-	mode_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(mode_label)
-	fighter_label = HudScript.label(26, GOLD)               # fighter picker: ◀ HAMMER ▶
-	fighter_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(fighter_label)
-	fighter_blurb = HudScript.label(15, Color(0.91, 0.93, 0.99, 0.8))
-	fighter_blurb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(fighter_blurb)
-	keys_label = HudScript.label(15, Color(0.91, 0.93, 0.99, 0.75))
+
+	_keys_card = PanelContainer.new()
+	_keys_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var keys_sb: StyleBoxFlat = HudScript.make_panel_style(Color(0.03, 0.05, 0.10, 0.72), Color(0.45, 0.58, 0.82, 0.28), 10, 1, 0)
+	keys_sb.content_margin_left = 18
+	keys_sb.content_margin_right = 18
+	keys_sb.content_margin_top = 10
+	keys_sb.content_margin_bottom = 10
+	_keys_card.add_theme_stylebox_override("panel", keys_sb)
+	col.add_child(_keys_card)
+	keys_label = HudScript.label(14, Color(0.84, 0.89, 0.98, 0.82), 2)
 	keys_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	keys_label.text = "WASD move · Shift sprint · Space jump (twice for a double jump) · Esc pause\n" \
-		+ "Hold left click (normal) or right click (special), drag ↑ ↓ ← → or not at all, release to swing\n" \
-		+ "Controller: left stick move · right stick look · A jump · LB sprint · Start pause\n" \
-		+ "hold RT (normal) or LT (special), flick the right stick, release to swing\n" \
-		+ "In the air, your attacks change · Knock them off the stage 3 times to win"
-	col.add_child(keys_label)
+	keys_label.text = "WASD move · Shift sprint · Space jump (×2 air jump / hold to float) · Esc pause · M mute\n" \
+		+ "Hold LMB (normal) or RMB (special), drag ↑ ↓ ← → or release neutral to swing · Air attacks change mid-air\n" \
+		+ "Controller: L-stick move · R-stick look · A jump · LB sprint · RT/LT + R-stick flick to attack\n" \
+		+ "Knock your rival off the sky-citadel 3 times to claim victory"
+	_keys_card.add_child(keys_label)
 
 
 func _fill_results() -> void:
@@ -609,31 +737,25 @@ func _fill_results() -> void:
 	var rows: Array
 	if mode == "versus":
 		rows = [
-			["Match time", "%d:%02d" % [int(t / 60.0), int(fmod(t, 60.0))]],
-			["P1 (%s): stocks left" % Fighters.INFO[player.fighter].name, str(player.b.stocks)],
-			["P1 hits landed · damage dealt", "%d · %d%%" % [stats.hits, roundi(stats.dealt)]],
-			["P2 (%s): stocks left" % Fighters.INFO[player2.fighter].name, str(player2.b.stocks)],
-			["P2 hits landed · damage dealt", "%d · %d%%" % [stats2.hits, roundi(stats2.dealt)]],
+			["Match time", "%d:%02d" % [int(t / 60.0), int(fmod(t, 60.0))], INK],
+			["P1 (%s): stocks left" % Fighters.INFO[player.fighter].name, str(player.b.stocks), GOLD],
+			["P1 hits landed · damage dealt", "%d · %d%%" % [stats.hits, roundi(stats.dealt)], INK],
+			["P2 (%s): stocks left" % Fighters.INFO[player2.fighter].name, str(player2.b.stocks), GOLD],
+			["P2 hits landed · damage dealt", "%d · %d%%" % [stats2.hits, roundi(stats2.dealt)], INK],
 		]
 	else:
 		rows = [
-			["Match time", "%d:%02d" % [int(t / 60.0), int(fmod(t, 60.0))]],
-			["Hits landed", str(stats.hits)],
-			["Damage dealt", "%d%%" % roundi(stats.dealt)],
-			["Bot KOs", "%d / 3" % stats.kos],
-			["Hardest launch", "%.1f m/s" % stats.max_kb],
-			["Your stocks left", str(player.b.stocks)],
+			["Match time", "%d:%02d" % [int(t / 60.0), int(fmod(t, 60.0))], INK],
+			["Hits landed", str(stats.hits), INK],
+			["Damage dealt", "%d%%" % roundi(stats.dealt), Color("#ff9a3c")],
+			["Bot KOs", "%d / 3" % stats.kos, GOLD],
+			["Hardest launch", "%.1f m/s" % stats.max_kb, Color("#9fdcff")],
+			["Your stocks left", str(player.b.stocks), GOLD if player.b.stocks > 0 else Color("#ff6b6b")],
 		]
 	for r in rows:
-		var k := HudScript.label(16, INK)
-		k.text = r[0]
-		results_grid.add_child(k)
-		var v := HudScript.label(16, INK)
-		v.text = r[1]
-		v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		v.add_theme_color_override("font_outline_color", INK)
-		v.add_theme_constant_override("outline_size", 1)   # bold-ish
-		results_grid.add_child(v)
+		var pair: Array = HudScript.style_stat_row(r[0], r[1], r[2], 16)
+		results_grid.add_child(pair[0])
+		results_grid.add_child(pair[1])
 
 
 ## Which overlay screen to show: title, paused, or results.
@@ -642,11 +764,16 @@ func _update_overlay() -> void:
 	if not overlay.visible:
 		return
 	results_box.visible = state == "over"
+	_results_card.visible = state == "over"
 	keys_label.visible = state != "over"
+	_keys_card.visible = state != "over"
+	_subtitle_label.visible = state == "menu"
 	var picking := state == "menu" or state == "over"     # switch fighters (and mode) between matches
 	fighter_label.visible = picking
 	fighter_blurb.visible = picking
+	_fighter_card.visible = picking
 	mode_label.visible = picking
+	_mode_card.visible = picking
 	var versus := mode == "versus"
 	if picking:
 		var pad_ok := Controls.first_pad() >= 0
@@ -659,26 +786,37 @@ func _update_overlay() -> void:
 		else:
 			fighter_label.text = "◀   %s   ▶" % Fighters.INFO[player.fighter].name
 			fighter_blurb.text = Fighters.INFO[player.fighter].blurb + "\n(← → or A / D or the D-pad to switch fighter)"
-	title_label.remove_theme_color_override("font_shadow_color")
+		var fig_accent := Color("#c9a6ff") if (not versus and player.fighter == "wizard") else GOLD
+		fighter_label.add_theme_color_override("font_color", fig_accent)
+	var card_accent := GOLD
 	if state == "menu":
 		title_label.text = "EDGEFALL"
 		title_label.add_theme_color_override("font_color", INK)
-		prompt_label.text = "Click (or press A) to fight"
+		title_label.add_theme_color_override("font_shadow_color", Color("#2a548f"))
+		card_accent = Color("#c9a6ff") if player.fighter == "wizard" else GOLD
+		prompt_label.text = "Click, Enter, or press A to fight"
 	elif state == "over":
 		if versus:
 			title_label.text = "PLAYER %d WINS" % winner
 			title_label.add_theme_color_override("font_color", GOLD)
 			title_label.add_theme_color_override("font_shadow_color", Color("#a2410f"))
+			card_accent = GOLD
 		else:
 			title_label.text = "VICTORY" if won else "DEFEATED"
 			title_label.add_theme_color_override("font_color", GOLD if won else Color("#ff6b6b"))
 			title_label.add_theme_color_override("font_shadow_color", Color("#a2410f") if won else Color("#6b1010"))
-		title_label.add_theme_constant_override("shadow_offset_y", 4)
-		prompt_label.text = "Click (or press A) to play again"
+			card_accent = GOLD if won else Color("#ff4c5b")
+		title_label.add_theme_constant_override("shadow_offset_y", 5)
+		prompt_label.text = "Click, Enter, or press A to play again"
 	else:
 		title_label.text = "PAUSED"
 		title_label.add_theme_color_override("font_color", INK)
-		prompt_label.text = "Click (or press A) to resume"
+		title_label.add_theme_color_override("font_shadow_color", Color(0.05, 0.1, 0.22, 0.8))
+		card_accent = Color("#9fdcff")
+		prompt_label.text = "Click, Enter, or press A to resume"
+	if card_accent != _last_card_accent:
+		_last_card_accent = card_accent
+		HudScript.style_title_card(_overlay_card, card_accent)
 
 
 func flash(text: String) -> void:
@@ -694,17 +832,24 @@ func pick_fighter(step: int, who: Node = null) -> void:
 	var p: Node = who if who else player
 	var i := Fighters.ORDER.find(p.fighter)
 	p.set_fighter(Fighters.ORDER[(i + step + Fighters.ORDER.size()) % Fighters.ORDER.size()])
-	sfx.beep(false)
+	sfx.ui_move()
 
 
 func _toggle_mode() -> void:
 	if set_mode("bot" if mode == "versus" else "versus"):
-		sfx.beep(true)
+		sfx.ui_confirm()
 	else:
-		sfx.beep(false)                               # no controller for player 2
+		sfx.ui_move()                               # no controller for player 2
 
 
 func _unhandled_input(e: InputEvent) -> void:
+	if _shot_path != "":
+		return
+	if e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo and (e as InputEventKey).physical_keycode == KEY_M:
+		var now_muted: bool = sfx.toggle_mute()
+		if live:
+			flash("AUDIO MUTED" if now_muted else "AUDIO ON")
+		return
 	var on_menu := not live and (state == "menu" or state == "over")
 	if on_menu:
 		var key := e as InputEventKey
@@ -733,11 +878,13 @@ func _unhandled_input(e: InputEvent) -> void:
 	var enter := e is InputEventKey and (e as InputEventKey).pressed and (e as InputEventKey).physical_keycode in [KEY_ENTER, KEY_KP_ENTER]
 	var go: bool = (e is InputEventMouseButton and e.pressed) or e.is_action_pressed("confirm") or enter
 	if not live and go:
+		sfx.ui_confirm()
 		if state == "menu" or state == "over":
 			start_match()
 		resume()
 		get_viewport().set_input_as_handled()     # this click/press only starts or resumes
 	elif live and (e.is_action_pressed("ui_cancel") or e.is_action_pressed("pause")):
+		sfx.ui_move()
 		pause()
 
 
@@ -747,6 +894,8 @@ func resume() -> void:
 	if mode == "versus":
 		player2.live = true
 		player2._pad_prev["A"] = true                  # the A that resumed shouldn't also jump
+	if state == "fight":
+		sfx.set_music(true)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -757,6 +906,7 @@ func pause() -> void:
 	if player2:
 		player2.live = false
 		player2.aim.active = false
+	sfx.set_music(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
@@ -767,20 +917,33 @@ func _notification(what: int) -> void:
 
 func _process(dt: float) -> void:
 	_update_overlay()
+	if _combo_t > 0.0:
+		_combo_t = maxf(0.0, _combo_t - dt)
+		if _combo_t <= 0.0:
+			_combo = 0
+	if _combo2_t > 0.0:
+		_combo2_t = maxf(0.0, _combo2_t - dt)
+		if _combo2_t <= 0.0:
+			_combo2 = 0
 	var opp_name: String = ("P2 " + Fighters.INFO[player2.fighter].short) if mode == "versus" \
 		else ("BOT" if bot.fighter == "hammer" else "BOT " + Fighters.INFO[bot.fighter].short)
 	var opp: Body = player2.b if mode == "versus" else bot.b
 	hud.update(dt, player, projectiles, overlay.visible)
 	hud.update_stocks(player.b, opp_name, opp)
+	var cam1: Camera3D = player.view_cam if player.view_cam else player.cam
+	hud.update_tracker(cam1, opp.pos + Vector3(0, 1.1, 0), opp.damage, live and state == "fight" and opp.stocks > 0)
 	if mode == "versus" and hud2:
 		hud2.update(dt, player2, projectiles, overlay.visible)
 		hud2.update_stocks(player2.b, "P1 " + Fighters.INFO[player.fighter].short, player.b)
+		var cam2: Camera3D = player2.view_cam if player2.view_cam else player2.cam
+		hud2.update_tracker(cam2, player.b.pos + Vector3(0, 1.1, 0), player.b.damage, live and state == "fight" and player.b.stocks > 0)
 	_update_trails(dt)
 	debug_label.visible = mode == "bot" and not overlay.visible
 	var pb: Body = player.b
 	var hs := Vector2(pb.vel.x, pb.vel.z).length()
-	debug_label.text = "speed %.1f   y %.1f   %s" % [hs, pb.pos.y,
-		"grounded" if pb.grounded else "air (%d jump left)" % (Tune.MAX_AIR_JUMPS - pb.air_jumps)]
+	debug_label.text = "SPD %.1f m/s  ·  ALT %.1f m  ·  %s%s" % [hs, pb.pos.y,
+		"GROUNDED" if pb.grounded else "AIR (%d JUMP)" % (Tune.MAX_AIR_JUMPS - pb.air_jumps),
+		"  ·  MUTED" if sfx.muted else ""]
 
 
 # ---------- dev screenshots ----------

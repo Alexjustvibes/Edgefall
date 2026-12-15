@@ -7,6 +7,10 @@ signal rang_out
 signal hit_landed(kb: float, special: bool, move_name: String)
 signal swung(special: bool)
 signal jumped(air: bool)
+signal landed(strength: float)
+signal spell_cast(spell_name: String)
+signal thrown_grab
+signal swing_active(kind: String, dir_name: String)
 
 var fighting := true            # false during the countdown/results: no attacks or jumps
 var device := "any"             # "any" = keyboard, mouse or any controller (single player)
@@ -43,6 +47,11 @@ var head_mat: StandardMaterial3D
 var fighter := "hammer"       # "hammer" | "wizard" | "bender" | "spiderguy" (see Fighters)
 var rig := {}
 var _tether: MeshInstance3D   # SPIDER-GUY: the silk line while he zips
+var last_ko_pos := Vector3.ZERO
+var _fov_cur := 80.0
+var _bob_phase := 0.0
+var _land_dip := 0.0
+var _rig_anchor_pos := Vector3.ZERO
 
 
 func _ready() -> void:
@@ -77,6 +86,8 @@ func set_fighter(f: String) -> void:
 		_set_layers(rig.root, hand_layers)
 	if hand_raise != 0.0:
 		(rig.pivot if rig.root == rig.pivot else rig.root).position.y += hand_raise
+	var anchor: Node3D = rig.pivot if rig.root == rig.pivot else rig.root
+	_rig_anchor_pos = anchor.position
 	pivot = rig.pivot
 	head_mat = rig.glow
 	swing.phase = "idle"
@@ -269,6 +280,7 @@ func release_aim() -> Dictionary:
 		swing.hit_done = true
 		name_hold = 0.45
 		swung.emit(true)
+		thrown_grab.emit()
 		return {"kind": "throw", "dir": dir, "name": Combat.move_name("throw", dir, fighter)}
 	aim.active = false
 	var kind := aim_kind()   # air or ground is decided the moment you let go
@@ -325,10 +337,14 @@ func update_swing(dt: float) -> void:
 			swing.t = 0.0
 			if projectiles and not projectiles.blocks.is_empty():   # CUBE GUY's blocks in reach take the swing
 				projectiles.melee_blocks(b, yaw, pitch, fighter, swing.kind, swing.dir)
+			swing_active.emit(swing.kind, swing.dir)
 			if fighter == "hammer":
 				Combat.attack_fx(b, swing.kind, swing.dir, yaw)   # air specials move you
 			if m.has("proj") and projectiles:                     # spells leave your hand here
 				projectiles.cast(b, yaw, pitch, opponent, fighter, swing.kind, swing.dir)
+				spell_cast.emit(Combat.move_name(swing.kind, swing.dir, fighter))
+			elif m.has("blast"):
+				spell_cast.emit(Combat.move_name(swing.kind, swing.dir, fighter))
 			if m.has("blast"):                                    # BLAST-OFF: launch where the camera points
 				if not b.used_up:                                 # once per trip into the air
 					b.used_up = true
@@ -425,13 +441,41 @@ func _process(dt: float) -> void:
 	if b.burrow_t > 0.0 and not b.burrow_air:  # CUBE GUY burrowing: your view dips under the floor line
 		cam.global_position.y -= Kit.BURROW_SINK
 	cam.rotation = Vector3(pitch, yaw, 0)   # Godot's default rotation order is YXZ, same as the prototype
+	# Dynamic FOV punch: widens on sprint, Blast-Off, and high-speed launches
+	var hspeed := Vector2(b.vel.x, b.vel.z).length()
+	var fov_bonus := 0.0
+	if b.blast_t > 0.0:
+		fov_bonus = 9.0
+	elif b.hitstun > 0.0 and b.vel.length() > 14.0:
+		fov_bonus = minf(10.0, (b.vel.length() - 12.0) * 0.45)
+	elif b.grounded and hspeed > Tune.WALK_SPEED + 1.0:
+		fov_bonus = clampf((hspeed - Tune.WALK_SPEED) / maxf(0.1, Tune.SPRINT_SPEED - Tune.WALK_SPEED), 0.0, 1.0) * 5.0
+	_fov_cur = lerpf(_fov_cur, 80.0 + fov_bonus, minf(1.0, dt * 10.0))
+	cam.fov = _fov_cur
+	# Viewmodel walk bob + landing dip (anchored safely without affecting swing poses or aim)
+	_land_dip = move_toward(_land_dip, 0.0, dt * 0.42)
+	if rig.has("root") and rig.root:
+		var anchor: Node3D = rig.pivot if rig.root == rig.pivot else rig.root
+		var move_factor := clampf(hspeed / Tune.SPRINT_SPEED, 0.0, 1.0) if (b.grounded and live) else 0.0
+		_bob_phase += dt * (2.4 + move_factor * 9.5)
+		var bob_x := sin(_bob_phase) * (0.004 + move_factor * 0.016)
+		var bob_y := absf(cos(_bob_phase)) * (0.003 + move_factor * 0.015) - _land_dip
+		anchor.position.x = lerpf(anchor.position.x, _rig_anchor_pos.x + bob_x, minf(1.0, dt * 14.0))
+		anchor.position.y = lerpf(anchor.position.y, _rig_anchor_pos.y + bob_y, minf(1.0, dt * 14.0))
 	if view_cam:                            # split screen: your half of the screen sees what you see
 		view_cam.global_transform = cam.global_transform
+		view_cam.fov = 105.0 + (_fov_cur - 80.0) * 0.85
 	if fighter == "spiderguy" or _tether:
 		_draw_tether()
 	if shake_amt > 0.001:                   # screen shake: jitter the view, never your aim
-		cam.global_position += Vector3(randf() - 0.5, randf() - 0.5, 0) * shake_amt
-		cam.rotation.z += (randf() - 0.5) * shake_amt * 0.15
+		var sx := (randf() - 0.5) * shake_amt
+		var sy := (randf() - 0.5) * shake_amt
+		var sr := (randf() - 0.5) * shake_amt * 0.15
+		cam.global_position += Vector3(sx, sy, 0)
+		cam.rotation.z += sr
+		if view_cam:
+			view_cam.global_position += Vector3(sx, sy, 0)
+			view_cam.rotation.z += sr
 		shake_amt *= exp(-9.0 * dt)
 
 
@@ -544,12 +588,18 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 		b.vel.y = maxf(b.vel.y + Tune.GRAVITY * dt, Tune.MAX_FALL)
 	if fighter == "wizard":
 		_float(dt, inp.get("hold_jump", false))
+	var was_grounded := b.grounded
+	var pre_vy := b.vel.y
 	Phys.move(b, dt, platforms)
 	if b.slam:                                         # QUARRY SLAM: spike whoever you drop on, or shockwave the floor
 		var kb := Kit.slam_step(b, yaw, opponent, projectiles, fighter)
 		if kb >= 0.0:
 			hit_landed.emit(kb, true, Combat.move_name("specialAir", "down", fighter))
+	if b.grounded and not was_grounded and pre_vy < -3.5:
+		_land_dip = minf(0.10, -pre_vy * 0.005)
+		landed.emit(-pre_vy)
 	if Phys.out_of_bounds(b):
+		last_ko_pos = b.pos
 		respawn(true)
 
 

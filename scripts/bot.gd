@@ -23,6 +23,12 @@ var b := Body.new()
 var yaw := 0.0
 var cooldown := 1.2
 var atk := {"phase": "idle", "t": 0.0, "kind": "normal", "dir": "neutral", "hit_done": false}
+var swing: Dictionary:               # the avatar body reads `swing` (same shape as a player's)
+	get:
+		return atk
+
+const AvatarScript := preload("res://scripts/avatar.gd")
+var _avatar: Node3D                  # the articulated body of whichever non-hammer fighter the bot is playing
 var target: Body                   # you
 var platforms: Array = []
 ## Random numbers come from here, so a test can make two versions roll the same dice.
@@ -73,9 +79,26 @@ var _chain := 0                  # RIME DARTs left in the current burst
 var _rig_pivot: Node3D
 var _head_mat: StandardMaterial3D
 var _body_mat: StandardMaterial3D
+var _flash_mats: Array[StandardMaterial3D] = []
 var _label: Label3D
 var _flash := 0.0
+var _flash_max := 0.18
+var _flash_color := Color.WHITE
 var _prev_pos := Vector3()
+
+var _body_root: Node3D
+var _pelvis: Node3D
+var _torso: Node3D
+var _head: Node3D
+var _leg_l: Node3D
+var _leg_r: Node3D
+var _arm_l: Node3D
+var _anim_t := 0.0
+var _stride := 0.0
+var _squash := 0.0
+var _was_grounded := true
+var _label_pop := 0.0
+var _last_dmg := 0.0
 
 
 static func angle_to(a: float, c: float) -> float:
@@ -88,67 +111,224 @@ static func off_main_stage(p: Body) -> bool:
 
 func _ready() -> void:
 	_build_rig()
+	_apply_body()
 	update_label()
 
 
+## The hammer bot wears its own knight rig; any other fighter wears that fighter's full avatar body
+## (the same one the other player sees in split screen), with its own damage badge.
+func _apply_body() -> void:
+	if _body_root == null:
+		return                           # not built yet: _ready() calls this again
+	var kit := fighter != "hammer"
+	_body_root.visible = not kit
+	if _label:
+		_label.visible = not kit
+	if kit and _avatar == null:
+		_avatar = AvatarScript.new()
+		_avatar.top_level = true         # it places itself in the world from b.pos
+		add_child(_avatar)
+		_avatar.follow(self, 1)
+	elif not kit and _avatar:
+		_avatar.queue_free()
+		_avatar = null
+
+
 func _build_rig() -> void:
-	_body_mat = _mat("#d9534f", 0.7)
-	_body_mat.emission_enabled = true
-	_body_mat.emission = Color.BLACK
-	_add_mesh(_cyl(0.4, 0.4, 1.8), _body_mat, Vector3(0, 0.9, 0), self)
-	var head := SphereMesh.new()
-	head.radius = 0.3
-	head.height = 0.6
-	_add_mesh(head, _mat("#e8d6c8", 0.8), Vector3(0, 2.05, 0), self)
-	var visor := BoxMesh.new()          # shows which way it faces (−z)
-	visor.size = Vector3(0.42, 0.1, 0.12)
-	var vm := _mat("#111111", 0.5)
-	vm.emission_enabled = true
-	vm.emission = Color("#220000")
-	_add_mesh(visor, vm, Vector3(0, 2.08, -0.25), self)
+	_flash_mats.clear()
+	_body_root = Node3D.new()
+	add_child(_body_root)
+
+	var armor := _mat("#c93532", 0.46, 0.36, true)
+	var armor_dark := _mat("#222732", 0.42, 0.80, true)
+	var steel := _mat("#9aa7b8", 0.26, 0.90, true)
+	var steel_bevel := _mat("#5e6a7c", 0.34, 0.86, true)
+	var gold := _mat("#db9e38", 0.26, 0.90, true)
+	var leather := _mat("#362016", 0.86, 0.0, true)
+	var oak := _mat("#563820", 0.76, 0.0, false)
+	var bronze := _mat("#a87034", 0.34, 0.86, false)
+	var visor_void := _mat("#0b0c12", 0.45, 0.2, false)
+	var visor_glow := _emissive("#ff4820", "#ff2a08", 2.6, 0.15, 0.0)
+	var forge_core := _emissive("#ff5e1c", "#ff3408", 2.2, 0.2, 0.1)
+	_body_mat = armor
+
+	_pelvis = Node3D.new()
+	_pelvis.position = Vector3(0, 0.84, 0)
+	_body_root.add_child(_pelvis)
+
+	# Armored waist, heavy belt & forge buckle
+	_add_mesh(_box(0.46, 0.20, 0.34), armor_dark, Vector3(0, 0.02, 0), _pelvis)
+	_add_mesh(_box(0.54, 0.12, 0.39), leather, Vector3(0, 0.06, 0), _pelvis)
+	_add_mesh(_box(0.16, 0.14, 0.06), gold, Vector3(0, 0.06, -0.20), _pelvis)
+	_add_mesh(_box(0.08, 0.08, 0.07), forge_core, Vector3(0, 0.06, -0.21), _pelvis, Vector3(0, 0, PI / 4.0))
+
+	# 4 angled armored tassets hanging around the waist
+	_add_mesh(_box(0.22, 0.28, 0.05), armor, Vector3(-0.14, -0.14, -0.20), _pelvis, Vector3(-0.18, 0.14, 0.06))
+	_add_mesh(_box(0.22, 0.28, 0.05), armor, Vector3(0.14, -0.14, -0.20), _pelvis, Vector3(-0.18, -0.14, -0.06))
+	_add_mesh(_box(0.05, 0.28, 0.26), armor, Vector3(-0.28, -0.14, 0.0), _pelvis, Vector3(0, 0, -0.20))
+	_add_mesh(_box(0.05, 0.28, 0.26), armor, Vector3(0.28, -0.14, 0.0), _pelvis, Vector3(0, 0, 0.20))
+	_add_mesh(_box(0.22, 0.04, 0.06), gold, Vector3(-0.14, -0.26, -0.22), _pelvis, Vector3(-0.18, 0.14, 0.06))
+	_add_mesh(_box(0.22, 0.04, 0.06), gold, Vector3(0.14, -0.26, -0.22), _pelvis, Vector3(-0.18, -0.14, -0.06))
+
+	# Articulated stride legs (thigh, knee cop, armored greave, sabaton boot)
+	_leg_l = Node3D.new()
+	_leg_l.position = Vector3(-0.17, -0.04, 0)
+	_pelvis.add_child(_leg_l)
+	_leg_r = Node3D.new()
+	_leg_r.position = Vector3(0.17, -0.04, 0)
+	_pelvis.add_child(_leg_r)
+	for leg: Node3D in [_leg_l, _leg_r]:
+		_add_mesh(_cyl(0.125, 0.11, 0.36, 8), armor_dark, Vector3(0, -0.18, 0), leg)
+		_add_mesh(_box(0.16, 0.14, 0.16), steel, Vector3(0, -0.38, -0.03), leg)
+		_add_mesh(_box(0.17, 0.04, 0.17), gold, Vector3(0, -0.38, -0.035), leg)
+		_add_mesh(_cyl(0.115, 0.132, 0.34, 8), armor, Vector3(0, -0.56, 0), leg)
+		_add_mesh(_box(0.17, 0.14, 0.29), armor_dark, Vector3(0, -0.73, -0.05), leg)
+		_add_mesh(_box(0.16, 0.10, 0.12), steel, Vector3(0, -0.74, -0.16), leg)
+
+	# Armored torso / chestplate with glowing ember forge core & angled shoulder pauldrons
+	_torso = Node3D.new()
+	_torso.position = Vector3(0, 0.10, 0)
+	_pelvis.add_child(_torso)
+	_add_mesh(_box(0.62, 0.62, 0.40), armor, Vector3(0, 0.34, 0), _torso)
+	_add_mesh(_box(0.56, 0.34, 0.45), armor, Vector3(0, 0.44, -0.02), _torso, Vector3(-0.12, 0, 0))
+	_add_mesh(_box(0.58, 0.05, 0.46), gold, Vector3(0, 0.28, -0.02), _torso)
+	_add_mesh(_box(0.42, 0.46, 0.14), armor_dark, Vector3(0, 0.38, 0.23), _torso)
+	_add_mesh(_box(0.30, 0.06, 0.16), gold, Vector3(0, 0.48, 0.23), _torso)
+	_add_mesh(_box(0.30, 0.06, 0.16), gold, Vector3(0, 0.32, 0.23), _torso)
+	_add_mesh(_cyl(0.22, 0.28, 0.14, 8), armor_dark, Vector3(0, 0.68, 0), _torso)
+	_add_mesh(_cyl(0.24, 0.25, 0.04, 8), gold, Vector3(0, 0.69, 0), _torso)
+
+	# Glowing ember forge core on the chestplate
+	_add_mesh(_cyl(0.14, 0.16, 0.06, 6), armor_dark, Vector3(0, 0.44, -0.24), _torso, Vector3(-PI / 2.0, 0, 0))
+	_add_mesh(_cyl(0.11, 0.12, 0.07, 6), gold, Vector3(0, 0.44, -0.245), _torso, Vector3(-PI / 2.0, 0, 0))
+	_add_mesh(_box(0.11, 0.11, 0.06), forge_core, Vector3(0, 0.44, -0.26), _torso, Vector3(0, 0, PI / 4.0))
+
+	# Angled rival shoulder pauldrons
+	for sx: float in [-1.0, 1.0]:
+		_add_mesh(_box(0.30, 0.24, 0.40), armor, Vector3(sx * 0.44, 0.56, 0), _torso, Vector3(0, 0, -sx * 0.32))
+		_add_mesh(_box(0.26, 0.08, 0.42), steel, Vector3(sx * 0.47, 0.65, 0), _torso, Vector3(0, 0, -sx * 0.32))
+		_add_mesh(_box(0.32, 0.05, 0.42), gold, Vector3(sx * 0.42, 0.46, 0), _torso, Vector3(0, 0, -sx * 0.32))
+
+	# Heroic crested helmet with glowing red-orange rival visor slit
+	_head = Node3D.new()
+	_head.position = Vector3(0, 0.76, 0)
+	_torso.add_child(_head)
+	_add_mesh(_sphere(0.27, 10, 6), steel, Vector3(0, 0.24, 0), _head, Vector3.ZERO, Vector3(0.96, 1.04, 1.06))
+	_add_mesh(_box(0.46, 0.10, 0.22), armor, Vector3(0, 0.34, -0.16), _head, Vector3(0.14, 0, 0))
+	_add_mesh(_box(0.11, 0.22, 0.26), armor, Vector3(-0.20, 0.15, -0.09), _head)
+	_add_mesh(_box(0.11, 0.22, 0.26), armor, Vector3(0.20, 0.15, -0.09), _head)
+	_add_mesh(_box(0.28, 0.11, 0.18), armor_dark, Vector3(0, 0.07, -0.17), _head)
+	_add_mesh(_box(0.38, 0.12, 0.12), visor_void, Vector3(0, 0.23, -0.22), _head)
+	_add_mesh(_box(0.34, 0.052, 0.05), visor_glow, Vector3(0, 0.23, -0.268), _head)
+	# Swept rival helmet crest plume
+	_add_mesh(_box(0.08, 0.09, 0.44), gold, Vector3(0, 0.48, 0.02), _head)
+	_add_mesh(_box(0.055, 0.20, 0.50), armor, Vector3(0, 0.58, 0.06), _head, Vector3(-0.18, 0, 0))
+	_add_mesh(_box(0.065, 0.04, 0.50), gold, Vector3(0, 0.66, 0.08), _head, Vector3(-0.18, 0, 0))
+
+	# Left arm with armored forearm bracer & gauntlet
+	_arm_l = Node3D.new()
+	_arm_l.position = Vector3(-0.46, 0.52, 0)
+	_torso.add_child(_arm_l)
+	_add_mesh(_cyl(0.095, 0.088, 0.30, 8), armor_dark, Vector3(0, -0.15, 0), _arm_l)
+	_add_mesh(_cyl(0.118, 0.098, 0.30, 8), armor, Vector3(0, -0.40, -0.06), _arm_l, Vector3(0.24, 0, 0))
+	_add_mesh(_box(0.10, 0.26, 0.14), steel, Vector3(-0.08, -0.40, -0.06), _arm_l, Vector3(0.24, 0, 0))
+	_add_mesh(_cyl(0.124, 0.124, 0.04, 8), gold, Vector3(0, -0.50, -0.08), _arm_l, Vector3(0.24, 0, 0))
+	_add_mesh(_box(0.15, 0.15, 0.17), steel, Vector3(0, -0.58, -0.11), _arm_l)
+
+	# Right arm & detailed multi-part Rune Warhammer
 	_rig_pivot = Node3D.new()
-	_rig_pivot.position = Vector3(0.5, 1.3, -0.1)
-	add_child(_rig_pivot)
-	var handle := _add_mesh(_cyl(0.04, 0.045, 1.1), _mat("#6b4f36", 0.8), Vector3(0, 0, -0.55), _rig_pivot)
-	handle.rotation.x = PI / 2
-	var hb := BoxMesh.new()
-	hb.size = Vector3(0.36, 0.22, 0.22)
-	_head_mat = _mat("#9aa3b0", 0.4)
-	_head_mat.metallic = 0.5
+	_rig_pivot.position = Vector3(0.48, 0.52, -0.08)
+	_torso.add_child(_rig_pivot)
+	var rot_fwd := Vector3(-PI / 2.0, 0.0, 0.0)
+	_add_mesh(_cyl(0.095, 0.105, 0.34, 8), armor_dark, Vector3(0, 0, -0.10), _rig_pivot, rot_fwd)
+	_add_mesh(_box(0.15, 0.15, 0.16), steel, Vector3(0, 0, -0.24), _rig_pivot)
+
+	_head_mat = _mat("#eb6e24", 0.22, 0.35, false)
 	_head_mat.emission_enabled = true
 	_head_mat.emission = Color.BLACK
-	_add_mesh(hb, _head_mat, Vector3(0, 0, -1.05), _rig_pivot)
-	_label = Label3D.new()              # floating damage %
+	_head_mat.emission_energy_multiplier = 2.5
+
+	# Haft, leather grip, bronze pommel & iron collars
+	_add_mesh(_cyl(0.046, 0.032, 0.07, 8), bronze, Vector3(0, 0, 0.05), _rig_pivot, rot_fwd)
+	_add_mesh(_cyl(0.038, 0.044, 1.12, 8), oak, Vector3(0, 0, -0.54), _rig_pivot, rot_fwd)
+	_add_mesh(_cyl(0.048, 0.048, 0.32, 8), leather, Vector3(0, 0, -0.22), _rig_pivot, rot_fwd)
+	_add_mesh(_cyl(0.056, 0.056, 0.05, 8), armor_dark, Vector3(0, 0, -0.40), _rig_pivot, rot_fwd)
+	_add_mesh(_cyl(0.062, 0.048, 0.12, 8), armor_dark, Vector3(0, 0, -0.88), _rig_pivot, rot_fwd)
+	_add_mesh(_cyl(0.066, 0.062, 0.025, 8), gold, Vector3(0, 0, -0.94), _rig_pivot, rot_fwd)
+	# Beveled warhammer head, gold ornamental bands, finial spike & glowing rune cores
+	_add_mesh(_box(0.42, 0.18, 0.25), steel_bevel, Vector3(0, 0, -1.06), _rig_pivot)
+	_add_mesh(_box(0.42, 0.25, 0.18), steel_bevel, Vector3(0, 0, -1.06), _rig_pivot)
+	_add_mesh(_box(0.39, 0.22, 0.22), steel, Vector3(0, 0, -1.06), _rig_pivot)
+	for sx: float in [-1.0, 1.0]:
+		_add_mesh(_box(0.04, 0.26, 0.26), steel, Vector3(sx * 0.22, 0, -1.06), _rig_pivot)
+		_add_mesh(_box(0.028, 0.26, 0.26), gold, Vector3(sx * 0.13, 0, -1.06), _rig_pivot)
+		_add_mesh(_box(0.016, 0.10, 0.10), _head_mat, Vector3(sx * 0.242, 0, -1.06), _rig_pivot, Vector3(PI / 4.0, 0, 0))
+	_add_mesh(_box(0.24, 0.26, 0.036), _head_mat, Vector3(0, 0, -1.06), _rig_pivot)
+	_add_mesh(_box(0.24, 0.036, 0.26), _head_mat, Vector3(0, 0, -1.06), _rig_pivot)
+	_add_mesh(_cyl(0.005, 0.046, 0.10, 4), steel, Vector3(0, 0, -1.21), _rig_pivot, Vector3(-PI / 2.0, 0, PI / 4.0))
+
+	_label = Label3D.new()              # bold floating damage % badge
 	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_label.no_depth_test = true
-	_label.font_size = 84
-	_label.pixel_size = 0.006
-	_label.outline_size = 14
-	_label.outline_modulate = Color(0, 0, 0, 0.65)
-	_label.position = Vector3(0, 2.4, 0)
+	_label.font_size = 96
+	_label.pixel_size = 0.0062
+	_label.outline_size = 18
+	_label.outline_modulate = Color(0.03, 0.04, 0.08, 0.85)
+	_label.position = Vector3(0, 2.68, 0)
 	add_child(_label)
 
 
-func _mat(c: String, rough: float) -> StandardMaterial3D:
+func _mat(c: String, rough: float, metal := 0.0, flashable := false) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(c)
 	m.roughness = rough
+	m.metallic = metal
+	if flashable:
+		m.emission_enabled = true
+		m.emission = Color.BLACK
+		_flash_mats.append(m)
 	return m
 
 
-func _cyl(top: float, bottom: float, h: float) -> CylinderMesh:
+func _emissive(c: String, emit: String, energy := 2.0, rough := 0.2, metal := 0.1) -> StandardMaterial3D:
+	var m := _mat(c, rough, metal, false)
+	m.emission_enabled = true
+	m.emission = Color(emit)
+	m.emission_energy_multiplier = energy
+	return m
+
+
+func _box(x: float, y: float, z: float) -> BoxMesh:
+	var bm := BoxMesh.new()
+	bm.size = Vector3(x, y, z)
+	return bm
+
+
+func _cyl(top: float, bottom: float, h: float, sides := 10) -> CylinderMesh:
 	var c := CylinderMesh.new()
 	c.top_radius = top
 	c.bottom_radius = bottom
 	c.height = h
+	c.radial_segments = sides
 	return c
 
 
-func _add_mesh(mesh: Mesh, mat: Material, at: Vector3, parent: Node) -> MeshInstance3D:
+func _sphere(r: float, sides := 10, rings := 6) -> SphereMesh:
+	var s := SphereMesh.new()
+	s.radius = r
+	s.height = r * 2.0
+	s.radial_segments = sides
+	s.rings = rings
+	return s
+
+
+func _add_mesh(mesh: Mesh, mat: Material, at: Vector3, parent: Node, rot := Vector3.ZERO, scl := Vector3.ONE) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.material_override = mat
 	mi.position = at
+	mi.rotation = rot
+	mi.scale = scl
 	parent.add_child(mi)
 	return mi
 
@@ -161,13 +341,27 @@ static func heat_color(dmg: float) -> Color:
 
 func update_label() -> void:
 	if _label:
+		if b.damage > _last_dmg + 0.1:
+			_label_pop = maxf(_label_pop, 0.32)
+		_last_dmg = b.damage
 		_label.text = "%d%%" % roundi(b.damage)
 		_label.modulate = heat_color(b.damage)
 
 
 func flash(special: bool) -> void:
-	_flash = 0.35 if special else 0.18
-	_body_mat.emission = Color("#ff6a00") if special else Color.WHITE
+	_flash_max = 0.35 if special else 0.18
+	_flash = _flash_max
+	_flash_color = Color("#ff7418") if special else Color.WHITE
+	_squash = -0.24 if special else -0.14
+	_label_pop = 0.42 if special else 0.26
+	var energy := 2.2 if special else 1.7
+	for m in _flash_mats:
+		m.emission = _flash_color
+		m.emission_energy_multiplier = energy
+	if _body_mat and not _flash_mats.has(_body_mat):
+		_body_mat.emission = _flash_color
+	if _avatar:
+		_avatar.flash(special)
 
 
 func choose_attack() -> Dictionary:
@@ -201,6 +395,7 @@ func set_fighter(f: String) -> void:
 	b.burrow_t = 0.0
 	if _body_mat:
 		_body_mat.albedo_color = Color(KIT_COLOR.get(f, "#d9534f"))
+	_apply_body()
 
 
 ## One physics tick.
@@ -1097,12 +1292,71 @@ func knock_out() -> void:
 
 func _process(dt: float) -> void:
 	position = _prev_pos.lerp(b.pos, Engine.get_physics_interpolation_fraction())
-	var wobble := sin(Time.get_ticks_msec() / 40.0) * 0.25 if b.hitstun > 0.0 else 0.0   # wobble while stunned
-	rotation = Vector3(0, yaw, wobble)
+	if _body_root == null:
+		return
+	_anim_t += dt
+
+	# Jump takeoff / landing squash-and-stretch triggers
+	if _was_grounded and not b.grounded and b.vel.y > 2.0:
+		_squash = 0.18
+	elif not _was_grounded and b.grounded:
+		_squash = -0.20
+	_was_grounded = b.grounded
+	_squash *= exp(-12.0 * dt)
+	_label_pop *= exp(-11.0 * dt)
+
+	# Hitstun recoil wobble & overall facing
+	var stunned := b.hitstun > 0.0
+	var wobble := sin(_anim_t * 28.0) * 0.26 if stunned else 0.0
+	var stun_pitch := 0.22 if stunned else 0.0
+	rotation = Vector3(stun_pitch, yaw, wobble)
+
+	# Hit-flash smooth decay across all armor materials
 	if _flash > 0.0:
-		_flash -= dt
-		if _flash <= 0.0:
-			_body_mat.emission = Color.BLACK
+		_flash = maxf(0.0, _flash - dt)
+		var k := clampf(_flash / maxf(0.01, _flash_max), 0.0, 1.0)
+		var c := _flash_color * (k * k) if _flash > 0.0 else Color.BLACK
+		for m in _flash_mats:
+			m.emission = c
+
+	# Squash-and-stretch body root around feet
+	var sy := clampf(1.0 + _squash, 0.72, 1.28)
+	var sxz := 1.0 / sqrt(sy)
+	_body_root.scale = Vector3(sxz, sy, sxz)
+
+	# Locomotion: idle breathing, running stride, airborne tuck
+	var hspeed := Vector2(b.vel.x, b.vel.z).length()
+	var run_amt := clampf(hspeed / 8.0, 0.0, 1.15) if b.grounded else 0.0
+	if b.grounded and hspeed > 0.4:
+		_stride += dt * (4.2 + hspeed * 1.05)
+
+	var breath := sin(_anim_t * 2.8) * 0.025
+	var stride_s := sin(_stride)
+	var stride_c := cos(_stride)
+
+	if b.grounded:
+		var bob := absf(stride_s) * 0.065 * run_amt
+		_pelvis.position.y = 0.84 + breath + bob
+		_leg_l.rotation.x = stride_s * 0.78 * run_amt
+		_leg_r.rotation.x = -stride_s * 0.78 * run_amt
+		_torso.rotation.x = -0.18 * run_amt + breath * 0.8
+		_torso.rotation.y = -stride_s * 0.14 * run_amt
+		_torso.rotation.z = stride_c * 0.04 * run_amt
+	else:
+		var air_t := clampf(b.vel.y / 14.0, -1.0, 1.0)
+		_pelvis.position.y = 0.84 + air_t * 0.06
+		_leg_l.rotation.x = lerpf(0.35, -0.55, (air_t + 1.0) * 0.5)
+		_leg_r.rotation.x = lerpf(-0.20, 0.40, (air_t + 1.0) * 0.5)
+		_torso.rotation.x = -0.10 + air_t * 0.12
+		_torso.rotation.y = 0.0
+		_torso.rotation.z = 0.0
+
+	_head.rotation.x = -_torso.rotation.x * 0.5 + sin(_anim_t * 2.2) * 0.03
+	_arm_l.rotation = Vector3(-stride_s * 0.65 * run_amt + breath * 1.4, 0.0, 0.08 + run_amt * 0.08)
+
+	if _label:
+		_label.scale = Vector3.ONE * (1.0 + _label_pop)
+
 	# its hammer telegraphs: windup raises toward the attack direction, active swings through
 	var A: Dictionary = Combat.ATTACKS[atk.kind] if fighter == "hammer" else Kit.timing(fighter, atk.kind, atk.dir, atk.get("ramp", 0))
 	var w: Dictionary = Combat.POSES[atk.dir][0]
@@ -1112,7 +1366,8 @@ func _process(dt: float) -> void:
 	if atk.phase == "windup": p = Combat.lerp_pose(rest, w, Combat.ease_out(minf(1.0, atk.t / (A.windup + TELL))))
 	elif atk.phase == "active": p = Combat.lerp_pose(w, e, Combat.ease_out(minf(1.0, atk.t / A.active)))
 	elif atk.phase == "recover": p = Combat.lerp_pose(e, rest, Combat.ease_out(minf(1.0, atk.t / A.recover)))
+	_torso.rotation.y += clampf(p.y * 0.22, -0.35, 0.35)
 	_rig_pivot.rotation = Vector3(p.x, p.y, p.z)
-	_rig_pivot.position.z = -0.1 - p.push
+	_rig_pivot.position.z = -0.08 - p.push
 	var glow: bool = atk.phase == "windup" or atk.phase == "active"
-	_head_mat.emission = Color.BLACK if not glow else (Color("#ff5a00") if Combat.is_special(atk.kind) else Color("#aa1111"))
+	_head_mat.emission = Color.BLACK if not glow else (Color("#ff5a00") if Combat.is_special(atk.kind) else Color("#dd1810"))
