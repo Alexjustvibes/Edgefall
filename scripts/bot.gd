@@ -54,8 +54,9 @@ var _sprinting := false
 # fighter = "hammer" runs the prototype's bot exactly as before; anything else runs _kit_tick.
 const ROOT_REACT := 0.25         # s before a rooted bot jumps out of it
 const KIT_COLOR := {"hammer": "#d9534f", "wizard": "#5a3f9e", "bender": "#2c5f66", "spiderguy": "#2f353d", "captain": "#59626d",
-	"cube": "#e2a93b"}
-const SPACING := {"bender": [3.5, 7.5], "spiderguy": [1.0, 2.4], "captain": [2.0, 4.5], "cube": [1.0, 2.2]}   # kit mode's favourite range (default 3-5.5 m)
+	"cube": "#e2a93b", "gambler": "#e63950"}
+const SPACING := {"bender": [3.5, 7.5], "spiderguy": [1.0, 2.4], "captain": [2.0, 4.5], "cube": [1.0, 2.2], "gambler": [2.2, 5.2]}   # kit mode's favourite range (default 3-5.5 m)
+const GAM_FEET := [8.3 / 8.0, 12.4 / 12.0]   # RESTLESS GAMBLER's walk / sprint over everyone else's
 const CUBE_FEET := [7.8 / 8.0, 11.8 / 12.0]  # CUBE GUY's walk / sprint over everyone else's
 const CUBE_BURROW := 4.8                     # BURROW DASH (ground) carries him about this far
 const CUBE_DROP_REACH := 2.6                 # above them: CUBE DROP when this close (the shockwave reaches 3.2 m)
@@ -393,6 +394,12 @@ func set_fighter(f: String) -> void:
 	b.cube_cd = 0.0                      # (switching away from CUBE GUY drops his build/burrow state)
 	b.slab_air = false
 	b.burrow_t = 0.0
+	b.gamble_buff = ""
+	b.gamble_buff_t = 0.0
+	b.slot_cd = 0.0
+	b.rr_chambers = 6
+	b.rr_last = ""
+	b.rr_flash_t = 0.0
 	if _body_mat:
 		_body_mat.albedo_color = Color(KIT_COLOR.get(f, "#d9534f"))
 	_apply_body()
@@ -652,6 +659,8 @@ func _kit_tick(dt: float) -> void:
 	elif fighter == "cube":
 		b.invuln = maxf(0.0, b.invuln - dt)          # BURROW DASH's evasion wears off
 		Kit.cube_tick(b, dt, platforms)              # block cooldown, the air stepping stone
+	elif fighter == "gambler":
+		Kit.gambler_tick(b, dt)                      # slot buff/cooldown timers & revolver flash
 	var a := atk
 	var dx := target.pos.x - b.pos.x
 	var dz := target.pos.z - b.pos.z
@@ -691,6 +700,8 @@ func _kit_tick(dt: float) -> void:
 					_captain_pick(a, dist, dy)
 				elif fighter == "cube":
 					_cube_pick(a, dist, dy)
+				elif fighter == "gambler":
+					_gambler_pick(a, dist, dy)
 				else:
 					_wizard_pick(a, dist, dy)
 	elif a.phase != "idle":
@@ -737,12 +748,15 @@ func _kit_swing(a: Dictionary, dt: float) -> void:
 				Kit.cap_active_fx(b, m, yaw, a.dir)
 			elif fighter == "cube":
 				Kit.cube_active_fx(b, m, yaw, a.dir)
+			elif fighter == "gambler":
+				Kit.gambler_active_fx(b, m, yaw, pitch, projectiles, target, fighter, a.dir)
 	elif a.phase == "active":
 		Kit.active_tick(b, m)
 		if not a.hit_done and not m.has("proj") and not m.has("nohit") and m.get("dmg", 0) > 0 \
 				and Combat.in_reach(b, yaw, pitch, target, a.kind, a.dir, fighter):
 			a.hit_done = true
-			var kb := Combat.apply_hit(target, a.kind, a.dir, yaw, fighter)
+			var mult: float = Kit.gambler_strength_mult(b) if fighter == "gambler" else 1.0
+			var kb := Combat.apply_hit(target, a.kind, a.dir, yaw, fighter, 0.0, mult)
 			hit_player.emit(kb, Combat.is_special(a.kind))
 		if a.t >= A.active:
 			a.phase = "recover"
@@ -779,6 +793,9 @@ func _kit_move(wish: Vector3, dt: float, recovering: bool) -> void:
 		top *= CAP_FEET[1] if (_sprinting or _dodge_t > 0.0) else CAP_FEET[0]
 	elif fighter == "cube":                             # (7.8 / 11.8 vs 8 / 12)
 		top *= CUBE_FEET[1] if (_sprinting or _dodge_t > 0.0) else CUBE_FEET[0]
+	elif fighter == "gambler":                          # agile high-roller + slot machine speed buff
+		top *= GAM_FEET[1] if (_sprinting or _dodge_t > 0.0) else GAM_FEET[0]
+		top *= Kit.gambler_speed_mult(b)
 	if b.web_t > 0.0:
 		top *= Kit.WEB_SLOW
 	var cap := top if (b.grounded and b.hitstun == 0.0) else maxf(top, before - 4.0 * dt)
@@ -860,6 +877,8 @@ func _kit_recover(a: Dictionary) -> Vector3:
 		return _captain_recover(a)
 	if fighter == "cube":
 		return _cube_recover(a)
+	if fighter == "gambler":
+		return _gambler_recover(a)
 	var home := Vector3(-b.pos.x, 0, -b.pos.z).normalized()
 	yaw = atan2(b.pos.x, b.pos.z)                           # face the stage
 	if a.phase != "idle" or b.hitstun > 0.0:
@@ -1226,6 +1245,62 @@ func _cube_pick(a: Dictionary, dist: float, dy: float) -> void:
 			_kit_start(a, "normal", "up", 0.4)                    # CUBE HEADER
 		elif dy < -1.0 and dist < 2.0:
 			_kit_start(a, "normal", "down", 0.4)                  # BRICK STOMP
+
+
+## RESTLESS GAMBLER off the stage (Kit.gambler_recovery decides): uses air jumps (including JUMP/JACKPOT bonus)
+## and CARD SPLASH upward boost.
+func _gambler_recover(a: Dictionary) -> Vector3:
+	var home := Vector3(-b.pos.x, 0, -b.pos.z).normalized()
+	var plan := Kit.gambler_recovery(b, a.phase == "idle" and b.hitstun == 0.0, a.dir if a.phase != "idle" else "")
+	yaw = plan.yaw
+	if plan.act == "jump":
+		b.vel.y = Tune.AIR_JUMP_V
+		b.air_jumps += 1
+	elif plan.act == "hop":
+		_kit_start(a, "special", "up", 0.3, false)                # CARD SPLASH upward recovery
+	return home
+
+
+## RESTLESS GAMBLER: spins SLOT MACHINE for buffs, pokes with POKER CHIPS, hooks toward the edge up close,
+## drops ROULETTE TABLE on grounded foes, blasts CARD EXPLOSION when crowded, and gambles with RUSSIAN ROULETTE.
+func _gambler_pick(a: Dictionary, dist: float, dy: float) -> void:
+	var roll: float = rand.call()
+	if b.grounded and b.gamble_buff_t <= 0.0 and b.slot_cd <= 0.0 and dist > 4.2 and roll < 0.75:
+		_kit_start(a, "special", "neutral", 0.45)                 # SLOT MACHINE buff spin
+		return
+	if b.grounded and not target.grounded and off_main_stage(target):
+		if dist < 11.0 and roll < 0.55:
+			_kit_start(a, "normal", "neutral", 0.35)              # POKER CHIPS edge-guard
+		elif dist < 13.0:
+			_kit_start(a, "special", "right", 0.5)                # RUSSIAN ROULETTE snipe
+		return
+	if b.grounded:
+		if dist < 2.5 and absf(dy) < 1.6:
+			if dy > 0.9:
+				_kit_start(a, "normal", "up", 0.45)               # CARD UPPERCUT anti-air
+			elif target.damage > 85.0 and roll < 0.42:
+				_kit_start(a, "special", "down", 0.6)             # CARD EXPLOSION finisher
+			elif roll < 0.72:
+				_kit_start(a, "normal", _edge_side(), 0.4)        # LEFT / RIGHT HOOK toward the edge
+			else:
+				_kit_start(a, "normal", "down", 0.45)             # KICKSLAM
+		elif dy > 1.5 and dist < 2.2:
+			_kit_start(a, "normal", "up", 0.45)                   # CARD UPPERCUT anti-air
+		elif dist > 3.0 and dist < 13.0 and target.grounded and not off_main_stage(target) and roll < 0.28:
+			_kit_start(a, "special", "left", 0.65)                # ROULETTE TABLE overhead drop
+		elif dist < 11.0 and (target.damage > 75.0 or b.rr_chambers <= 2) and roll < 0.48:
+			_kit_start(a, "special", "right", 0.5)                # RUSSIAN ROULETTE (high stakes!)
+		elif dist < 11.0 and roll < 0.8:
+			_kit_start(a, "normal", "neutral", 0.35)              # POKER CHIPS spread
+		else:
+			_kit_start(a, "special", "right", 0.5)                # RUSSIAN ROULETTE
+	else:
+		if dy < -1.2 and dist < 2.2 and not off_main_stage(b):
+			_kit_start(a, "normal", "down", 0.5)                  # KICKSLAM air dive
+		elif dist < 2.4 and absf(dy) < 2.0:
+			_kit_start(a, "normal", _edge_side() if roll < 0.65 else "up", 0.4)
+		elif dist < 10.0:
+			_kit_start(a, "normal", "neutral" if roll < 0.6 else "right", 0.4)
 
 
 func _wizard_pick(a: Dictionary, dist: float, dy: float) -> void:

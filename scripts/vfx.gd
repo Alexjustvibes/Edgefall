@@ -313,6 +313,12 @@ func swing_arc(origin: Vector3, forward: Vector3, right: Vector3, up: Vector3, d
 			col_edge = Color("#fff2ad") if special else Color("#ff8a24")
 			spark_col = Color("#ffd970")
 			double_arc = true
+		"gambler":
+			# Velvet crimson & jackpot gold + ivory card shimmer
+			col_main = Color("#ff3355") if special else Color("#ffd24a")
+			col_edge = Color("#ffd24a") if special else Color("#ff3355")
+			spark_col = Color("#fff6e0")
+			double_arc = true
 		_:
 			col_main = Color("#ff8e2b") if special else Color("#ffe9ad")
 			col_edge = Color("#fff5cc") if special else Color("#ffffff")
@@ -330,28 +336,33 @@ func swing_arc(origin: Vector3, forward: Vector3, right: Vector3, up: Vector3, d
 			s0 * 0.76, s1 * 1.08, y_scale * 0.8, life * 1.12, col_edge, 0.76
 		)
 
-	# Hero accent sparks along high-energy special slashes (e.g. Arc Blade, silk whips, elemental swats, Chip Swing)
-	if special and hero in ["captain", "bender", "spiderguy", "cube"]:
-		var count := 6 if hero == "captain" else 4
-		for k in count:
-			var frac := float(k) / float(max(1, count - 1))
-			var ang := lerpf(ang0 * 0.6, ang1 * 0.6, frac)
+	# Hero accent sparks along high-energy special slashes (e.g. Arc Blade, silk whips, elemental swats, Chip Swing, Gambler shimmer)
+	if (special and hero in ["captain", "bender", "spiderguy", "cube", "gambler"]) or hero == "gambler":
+		var count: int = 6 if hero == "captain" else (5 if (hero == "gambler" and special) else (3 if hero == "gambler" else 4))
+		for k: int in count:
+			var frac: float = float(k) / float(max(1, count - 1))
+			var ang: float = lerpf(ang0 * 0.6, ang1 * 0.6, frac)
 			var local_d := Vector3(sin(ang), randf_range(-0.12, 0.12), -cos(ang)).normalized()
-			var world_d := (arc_basis * local_d).normalized()
+			var world_d: Vector3 = (arc_basis * local_d).normalized()
+			var sc_col: Color = spark_col if k % 2 == 0 else col_edge
+			if hero == "gambler" and k % 3 == 2:
+				sc_col = Color("#ff3355")
 			_spawn_spark(
 				origin + world_d * (s0 * 0.75),
 				world_d * randf_range(5.5, 10.5),
 				0.18 + randf() * 0.08,
 				0.032,
-				0.28 if hero == "captain" else 0.20,
+				0.28 if hero == "captain" else 0.22,
 				0.04,
-				spark_col if k % 2 == 0 else col_edge,
-				0.92,
+				sc_col,
+				0.94,
 				-4.0,
 				5.0
 			)
 		if hero == "captain":
 			_spawn_light(origin + f * 0.9, Color("#5ee8ff"), 2.8, 5.5, 0.14)
+		elif hero == "gambler" and special:
+			_spawn_light(origin + f * 0.9, Color("#ffd24a"), 2.6, 5.6, 0.14)
 
 
 ## Expanding horizontal wind/mana ring at feet on jump (brighter cyan-white double ring on air jump).
@@ -711,6 +722,102 @@ func block_shatter(pos: Vector3, col: Color = Color("#e2a93b")) -> void:
 		_spawn_puff(pos + out * 0.35, out * randf_range(1.8, 3.6), 0.42, 0.24, 0.68, 0.85,
 			Color("#d9c29e"), 0.54, false, -1.5, 3.6)
 	_spawn_light(pos, Color("#ffb845"), 3.2, 6.8, 0.20)
+
+
+## Restless Gambler's Slot Machine buff payoff: celebratory vertical chime rays + colored buff rings.
+## buff: "speed" (cyan), "strength" (crimson-orange), "jump" (emerald), "jackpot" (blazing rainbow-gold!).
+func slot_burst(pos: Vector3, buff: String) -> void:
+	if not is_inside_tree():
+		return
+	_ensure_meshes()
+	var at: Vector3 = pos + Vector3(0.0, 0.12, 0.0)
+	var is_jackpot: bool = buff == "jackpot"
+	var c1: Color
+	var c2: Color
+	var palette: Array[Color]
+	match buff:
+		"speed":
+			c1 = Color("#38f0ff")
+			c2 = Color("#c8fbff")
+			palette = [Color("#38f0ff"), Color("#c8fbff"), Color("#ffffff"), Color("#7ce8ff")]
+		"strength":
+			c1 = Color("#ff3d24")
+			c2 = Color("#ff9c28")
+			palette = [Color("#ff3355"), Color("#ff7a1a"), Color("#ffd24a"), Color("#fff0b5")]
+		"jump":
+			c1 = Color("#24f078")
+			c2 = Color("#a8ffcb")
+			palette = [Color("#24f078"), Color("#a8ffcb"), Color("#ffd24a"), Color("#ffffff")]
+		_:
+			# "jackpot" (or fallback): blazing rainbow-gold!
+			is_jackpot = true
+			c1 = Color("#ffd24a")
+			c2 = Color("#ff3355")
+			palette = [Color("#ffd24a"), Color("#ff3355"), Color("#38f0ff"), Color("#24f078"), Color("#e87bff"), Color("#ffffff")]
+
+	# 1. Celebratory vertical chime rays rising around the Gambler
+	_spawn_pillar(at, Basis.IDENTITY, 0.22, 0.48 if is_jackpot else 0.34, 2.2, 7.2 if is_jackpot else 4.8, 0.44 if is_jackpot else 0.34, c1, 0.68)
+	var ray_cnt: int = 6 if is_jackpot else 4
+	for k: int in ray_cnt:
+		var a: float = float(k) * TAU / float(ray_cnt) + 0.25
+		var off := Vector3(cos(a) * 0.65, 0.0, sin(a) * 0.65)
+		var rcol: Color = palette[k % palette.size()]
+		_spawn_pillar(at + off, Basis.IDENTITY, 0.08, 0.16, 1.4, 5.4 if is_jackpot else 3.8, 0.38 if is_jackpot else 0.28, rcol, 0.78)
+
+	# 2. Colored expanding buff rings
+	_spawn_ring(at, Basis.IDENTITY, 0.30, 2.35 if is_jackpot else 1.85, 0.22, 0.03, 0.38 if is_jackpot else 0.30, c1, 0.96, 8.0, "ring")
+	_spawn_ring(at + Vector3(0.0, 0.65, 0.0), Basis(Vector3.RIGHT, 0.28), 0.24, 1.95 if is_jackpot else 1.50, 0.16, 0.02, 0.34, c2, 0.88, -10.0, "hex_ring")
+	if is_jackpot:
+		_spawn_ring(at + Vector3(0.0, 1.25, 0.0), Basis(Vector3.FORWARD, -0.32), 0.22, 2.15, 0.18, 0.02, 0.40, Color("#38f0ff"), 0.86, 12.0, "ring")
+
+	# 3. Rising chime motes & sparks + flash light
+	var spark_cnt: int = 16 if is_jackpot else 10
+	for i: int in spark_cnt:
+		var a: float = float(i) * TAU / float(spark_cnt) + randf() * 0.3
+		var out := Vector3(cos(a) * randf_range(0.4, 1.0), randf_range(0.8, 1.6), sin(a) * randf_range(0.4, 1.0)).normalized()
+		var col: Color = palette[i % palette.size()]
+		if i % 2 == 0:
+			_spawn_mote(at + Vector3(cos(a) * 0.45, randf_range(0.2, 1.2), sin(a) * 0.45),
+				out * randf_range(2.8, 5.8), 0.42 + randf() * 0.18, randf_range(0.09, 0.15), col, 0.94)
+		else:
+			_spawn_spark(at + Vector3(cos(a) * 0.35, 0.45, sin(a) * 0.35),
+				out * randf_range(5.5, 11.5), 0.28 + randf() * 0.14, 0.036, 0.30, 0.04, col, 0.96, -5.0, 4.0)
+	_spawn_flash(at + Vector3(0.0, 0.9, 0.0), 0.24, 1.55 if is_jackpot else 1.05, 0.18, c1, 0.88)
+	_spawn_light(at + Vector3(0.0, 1.0, 0.0), c1, 4.8 if is_jackpot else 3.4, 9.0 if is_jackpot else 6.8, 0.28)
+
+
+## Restless Gambler's Roulette Table crash: dramatic emerald/gold/crimson shockwave + flying wooden/gold debris shards.
+func roulette_crash(pos: Vector3) -> void:
+	if not is_inside_tree():
+		return
+	_ensure_meshes()
+	var at: Vector3 = pos + Vector3(0.0, 0.08, 0.0)
+	_spawn_flash(at + Vector3(0.0, 0.25, 0.0), 0.36, 2.25, 0.20, Color("#fff4cc"), 0.96)
+	# Layered emerald, gold, and crimson shockwaves
+	_spawn_ring(at, Basis.IDENTITY, 0.42, 3.10, 0.30, 0.04, 0.38, Color("#ffd24a"), 0.98, 6.0, "ring")
+	_spawn_ring(at + Vector3(0.0, 0.10, 0.0), Basis.IDENTITY, 0.34, 2.65, 0.24, 0.03, 0.34, Color("#16e06e"), 0.94, -8.0, "hex_ring")
+	_spawn_ring(at + Vector3(0.0, 0.16, 0.0), Basis(Vector3.RIGHT, 0.36), 0.28, 2.25, 0.20, 0.03, 0.30, Color("#ff2244"), 0.88, 10.0, "ring")
+	# Flying dark mahogany wood, brass gold, and emerald felt debris shards
+	var debris_cols: Array[Color] = [Color("#4a1c12"), Color("#6b2a1a"), Color("#e8b848"), Color("#0f8a48"), Color("#d91e3a")]
+	for i: int in 12:
+		var a: float = float(i) * TAU / 12.0 + randf_range(-0.2, 0.2)
+		var out := Vector3(cos(a), 0.0, sin(a))
+		var vel: Vector3 = out * randf_range(3.8, 8.8) + Vector3(0.0, randf_range(4.2, 8.6), 0.0)
+		var sz := Vector3(randf_range(0.14, 0.28), randf_range(0.08, 0.20), randf_range(0.14, 0.28))
+		_spawn_chunk(at + out * 0.45, vel, 0.50 + randf() * 0.24, sz, debris_cols[i % debris_cols.size()], 0.98, -18.5, 1.0)
+	# Emerald, gold, and crimson impact sparks
+	var sp_cols: Array[Color] = [Color("#18e878"), Color("#ffd24a"), Color("#ff2848"), Color("#fff8e0")]
+	for i: int in 14:
+		var d := Vector3(randf_range(-1.0, 1.0), randf_range(0.15, 1.1), randf_range(-1.0, 1.0)).normalized()
+		_spawn_spark(at + d * 0.25, d * randf_range(7.0, 15.0), 0.26 + randf() * 0.16, 0.042, 0.34, 0.05,
+			sp_cols[i % sp_cols.size()], 0.96, -10.0, 3.8)
+	# Dust & felt burst puffs
+	for i: int in 6:
+		var a: float = float(i) * TAU / 6.0 + randf() * 0.35
+		var out := Vector3(cos(a), 0.22, sin(a)).normalized()
+		_spawn_puff(at + out * 0.4, out * randf_range(2.2, 4.4), 0.44, 0.26, 0.78, 0.75,
+			Color("#d8c8a8"), 0.52, false, -1.5, 3.6)
+	_spawn_light(at + Vector3(0.0, 0.45, 0.0), Color("#ffd24a"), 5.2, 11.5, 0.28)
 
 
 # ---------- internal spawners ----------

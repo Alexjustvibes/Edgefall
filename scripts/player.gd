@@ -13,6 +13,8 @@ signal thrown_grab
 signal swing_active(kind: String, dir_name: String)
 signal hunch_triggered
 signal barrier_changed(broken: bool)
+signal slot_rolled(buff: String)
+signal roulette_fired(live: bool)
 
 var fighting := true            # false during the countdown/results: no attacks or jumps
 var device := "any"             # "any" = keyboard, mouse or any controller (single player)
@@ -83,6 +85,12 @@ func set_fighter(f: String) -> void:
 	b.cube_cd = 0.0                    # (picking someone else after CUBE GUY drops his build/burrow state)
 	b.slab_air = false
 	b.burrow_t = 0.0
+	b.gamble_buff = ""
+	b.gamble_buff_t = 0.0
+	b.slot_cd = 0.0
+	b.rr_chambers = 6
+	b.rr_last = ""
+	b.rr_flash_t = 0.0
 	if rig.has("root") and rig.root:
 		rig.root.free()
 	rig = Rigs.build(f, cam)
@@ -103,6 +111,8 @@ func set_fighter(f: String) -> void:
 
 
 func _rest(wand: bool) -> Dictionary:
+	if fighter == "gambler":
+		return Fighters.GAM_DIE_REST if wand else Fighters.GAM_REST
 	if fighter == "cube":
 		return Fighters.CUBE_TOOL_REST if wand else Fighters.CUBE_REST
 	if fighter == "captain":
@@ -117,6 +127,8 @@ func _rest(wand: bool) -> Dictionary:
 
 
 func _poses(wand: bool) -> Dictionary:
+	if fighter == "gambler":
+		return Fighters.GAM_DIE_POSES if wand else Fighters.GAM_POSES
 	if fighter == "cube":
 		return Fighters.CUBE_TOOL_POSES if wand else Fighters.CUBE_POSES
 	if fighter == "captain":
@@ -130,8 +142,13 @@ func _poses(wand: bool) -> Dictionary:
 	return Combat.POSES
 
 
-## Wizard specials are cast with the wand (right hand), the Bender's with his focus hand; the rest use the main hand.
-func _uses_wand(kind: String) -> bool:
+## Wizard specials are cast with the wand (right hand), the Bender's with his focus hand;
+## Restless Gambler uses his right (die) hand for specials AND right hooks, and his left (3-card) fist for left hooks & normals.
+func _uses_wand(kind: String, dir := "") -> bool:
+	if fighter == "gambler":
+		if Combat.is_special(kind):
+			return true
+		return dir == "right"
 	return (fighter == "wizard" or fighter == "bender" or fighter == "spiderguy" or fighter == "captain" or fighter == "cube") \
 		and Combat.is_special(kind)
 
@@ -307,7 +324,7 @@ func release_aim() -> Dictionary:
 func update_swing(dt: float) -> void:
 	var special := Combat.is_special(swing.kind)
 	if swing.phase == "idle":
-		var aim_wand: bool = aim.active and _uses_wand(aim.kind)
+		var aim_wand: bool = aim.active and _uses_wand(aim.kind, aim.dir)
 		var rest := _rest(aim_wand)
 		var p: Dictionary = Combat.lerp_pose(rest, _poses(aim_wand)[aim.dir][0], 0.35) if aim.active else rest
 		_apply_pose(p, aim_wand)   # telegraph while aiming
@@ -315,7 +332,7 @@ func update_swing(dt: float) -> void:
 			_apply_pose(_rest(not aim_wand), not aim_wand)
 		_glow(Color("#401800") if aim.active and aim.kind == "special" else Color.BLACK, aim_wand)
 		return
-	var wand := _uses_wand(swing.kind)
+	var wand := _uses_wand(swing.kind, swing.dir)
 	var A := Combat.timing(fighter, swing.kind, swing.dir) if fighter != "bender" \
 		else Kit.timing(fighter, swing.kind, swing.dir, swing.get("ramp", 0))
 	var m := Combat.move(fighter, swing.kind, swing.dir)
@@ -334,8 +351,8 @@ func update_swing(dt: float) -> void:
 		elif fighter == "bender":
 			Kit.windup_fx(b, m)                              # STONESKIN brace, hang before a hop/dash/slam
 			_elem_glow(m.get("elem", ""), 0.5)
-		elif fighter == "spiderguy" or fighter == "captain" or fighter == "cube":
-			Kit.windup_fx(b, m)                              # hang before a zip / swing / dive / hop / dodge / drop
+		elif fighter == "spiderguy" or fighter == "captain" or fighter == "cube" or fighter == "gambler":
+			Kit.windup_fx(b, m)                              # hang before a zip / swing / dive / hop / dodge / drop / card splash
 		if swing.t >= A.windup:
 			swing.phase = "active"
 			swing.t = 0.0
@@ -347,7 +364,7 @@ func update_swing(dt: float) -> void:
 			if m.has("proj") and projectiles:                     # spells leave your hand here
 				projectiles.cast(b, yaw, pitch, opponent, fighter, swing.kind, swing.dir)
 				spell_cast.emit(Combat.move_name(swing.kind, swing.dir, fighter))
-			elif m.has("blast") or fighter in ["bender", "spiderguy", "captain", "cube"]:
+			elif m.has("blast") or fighter in ["bender", "spiderguy", "captain", "cube"] or (fighter == "gambler" and not m.has("slot") and not m.has("roulette_gun")):
 				spell_cast.emit(Combat.move_name(swing.kind, swing.dir, fighter))
 			if m.has("blast"):                                    # BLAST-OFF: launch where the camera points
 				if not b.used_up:                                 # once per trip into the air
@@ -370,6 +387,12 @@ func update_swing(dt: float) -> void:
 				Kit.cap_active_fx(b, m, yaw, swing.dir)
 			elif fighter == "cube":                               # BOUNCE LEAP, BURROW DASH, CUBE DROP
 				Kit.cube_active_fx(b, m, yaw, swing.dir)
+			elif fighter == "gambler":                            # SLOT MACHINE, CARD SPLASH hop, KICKSLAM dive, RUSSIAN ROULETTE
+				var gres := Kit.gambler_active_fx(b, m, yaw, pitch, projectiles, opponent, fighter, swing.dir)
+				if str(gres.get("slot", "")) != "":
+					slot_rolled.emit(str(gres.slot))
+				if str(gres.get("rr", "")) != "":
+					roulette_fired.emit(str(gres.rr) == "bang")
 	elif swing.phase == "active":
 		_apply_pose(Combat.lerp_pose(wind, end, Combat.ease_out(minf(1.0, swing.t / A.active))), wand)
 		_glow(hot, wand)
@@ -380,7 +403,8 @@ func update_swing(dt: float) -> void:
 		if opponent and not swing.hit_done and not m.has("todo") and not m.has("proj") and not m.has("nohit") \
 				and Combat.in_reach(b, yaw, pitch, opponent, swing.kind, swing.dir, fighter):
 			swing.hit_done = true
-			var kb := Combat.apply_hit(opponent, swing.kind, swing.dir, yaw, fighter)
+			var mult: float = Kit.gambler_strength_mult(b) if fighter == "gambler" else 1.0
+			var kb := Combat.apply_hit(opponent, swing.kind, swing.dir, yaw, fighter, 0.0, mult)
 			hit_landed.emit(kb, special, Combat.move_name(swing.kind, swing.dir, fighter))
 		if swing.t >= A.active:
 			swing.phase = "recover"
@@ -496,10 +520,12 @@ func do_jump() -> void:
 		b.vel.y = Tune.JUMP_V
 		b.grounded = false
 		jumped.emit(false)
-	elif b.air_jumps < Tune.MAX_AIR_JUMPS:
-		b.vel.y = Tune.AIR_JUMP_V
-		b.air_jumps += 1
-		jumped.emit(true)
+	else:
+		var max_air: int = Kit.gambler_max_air_jumps(b) if fighter == "gambler" else Tune.MAX_AIR_JUMPS
+		if b.air_jumps < max_air:
+			b.vel.y = Tune.AIR_JUMP_V
+			b.air_jumps += 1
+			jumped.emit(true)
 
 
 ## One physics tick. `inp` = {w, a, s, d, sprint, jump}. Also driven directly by the parity test.
@@ -511,6 +537,8 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 			aim.held = aim.get("held", 0.0) + dt
 	if fighter == "cube":                   # CUBE GUY: block cooldown, the air stepping stone comes back on real ground
 		Kit.cube_tick(b, dt, platforms)
+	if fighter == "gambler":                # RESTLESS GAMBLER: slot buff & cooldown timers, revolver flash
+		Kit.gambler_tick(b, dt)
 	if b.held_t > 0.0:                     # caught in a grab: frozen until it ends or you're hit out
 		b.held_t -= dt
 		b.pos = b.held_pos
@@ -567,6 +595,10 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 	if b.web_t > 0.0:                       # WEBBED by a SPIDER-GUY: slowed
 		max_speed *= Kit.WEB_SLOW
 		accel *= Kit.WEB_SLOW
+	if fighter == "gambler":                # SLOT MACHINE speed / jackpot buff
+		var sm := Kit.gambler_speed_mult(b)
+		max_speed *= sm
+		accel *= sm
 	var hv := Vector3(b.vel.x, 0, b.vel.z)
 	var speed_before := hv.length()
 	hv += wish * accel * dt
@@ -606,10 +638,11 @@ func sim_step(dt: float, inp: Dictionary) -> void:
 	var was_grounded := b.grounded
 	var pre_vy := b.vel.y
 	Phys.move(b, dt, platforms)
-	if b.slam:                                         # QUARRY SLAM: spike whoever you drop on, or shockwave the floor
+	if b.slam:                                         # QUARRY SLAM / CUBE DROP / KICKSLAM: spike or floor shockwave
 		var kb := Kit.slam_step(b, yaw, opponent, projectiles, fighter)
 		if kb >= 0.0:
-			hit_landed.emit(kb, true, Combat.move_name("specialAir", "down", fighter))
+			var slam_kind := "normalAir" if fighter == "gambler" else "specialAir"
+			hit_landed.emit(kb, slam_kind == "specialAir", Combat.move_name(slam_kind, "down", fighter))
 	if b.grounded and not was_grounded and pre_vy < -3.5:
 		_land_dip = minf(0.10, -pre_vy * 0.005)
 		landed.emit(-pre_vy)

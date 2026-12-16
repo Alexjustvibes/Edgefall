@@ -25,6 +25,7 @@ const FIGHTER_ACCENTS := {
 	"spiderguy": Color("#3cf2e0"),   # Silk Neon-Teal
 	"captain": Color("#6ec8ff"),     # Tactical Sky
 	"cube": Color("#f2b63d"),        # Mason Mustard-Gold
+	"gambler": Color("#f53b57"),     # Casino Velvet Crimson
 }
 
 const STATUS_SPECS := {
@@ -36,6 +37,10 @@ const STATUS_SPECS := {
 	"brace": ["BRACE", Color("#6ae8ba"), Color(0.08, 0.28, 0.22, 0.94)],
 	"invuln": ["INVULN", Color("#7ce6ff"), Color(0.08, 0.26, 0.38, 0.94)],
 	"danger": ["DANGER", Color("#ff4c5b"), Color(0.38, 0.07, 0.11, 0.94)],
+	"gamble_speed": ["SPEED", Color("#4cf2ff"), Color(0.05, 0.24, 0.34, 0.94)],
+	"gamble_strength": ["POWER", Color("#ff4b5c"), Color(0.36, 0.08, 0.14, 0.94)],
+	"gamble_jump": ["+JUMP", Color("#56f2a8"), Color(0.06, 0.28, 0.18, 0.94)],
+	"gamble_jackpot": ["777!", Color("#ffd84d"), Color(0.36, 0.25, 0.05, 0.96)],
 }
 
 # ---- Public API variables (strictly preserved for main.gd & tests) ----
@@ -465,7 +470,7 @@ static func heat_color(dmg: float) -> Color:
 	return Color(1.0, (255.0 - 170.0 * t) / 255.0, (255.0 - 235.0 * minf(1.0, t * 1.6)) / 255.0)
 
 
-## Cohesive hero signature accent colour for each of the 6 fighters (usable by HUD & menus).
+## Cohesive hero signature accent colour for each of the 7 fighters (usable by HUD & menus).
 static func fighter_accent(fighter: String) -> Color:
 	if FIGHTER_ACCENTS.has(fighter):
 		return FIGHTER_ACCENTS[fighter]
@@ -1505,12 +1510,16 @@ func update(dt: float, player: Node, projectiles: Node, hide_banner := false) ->
 
 	_update_status_chips(pb)
 
-	var jump_ready: bool = pb.grounded or pb.air_jumps < Tune.MAX_AIR_JUMPS
+	var max_air_jumps: int = Kit.gambler_max_air_jumps(pb) if player.fighter == "gambler" else Tune.MAX_AIR_JUMPS
+	var jump_ready: bool = pb.grounded or pb.air_jumps < max_air_jumps
 	var up_ready: bool = pb.grounded or not pb.used_up
 	var side_ready: bool = pb.grounded or not pb.used_side
-	var rec_mask := (1 if jump_ready else 0) | (2 if up_ready else 0) | (4 if side_ready else 0)
+	var jump_bonus := max_air_jumps > Tune.MAX_AIR_JUMPS
+	var rec_mask := (1 if jump_ready else 0) | (2 if up_ready else 0) | (4 if side_ready else 0) | (8 if jump_bonus else 0)
 	if rec_mask != _last_rec_mask:
 		_last_rec_mask = rec_mask
+		var jump_lbl: Label = _rec_labels["jump"]
+		jump_lbl.text = "JUMP+" if jump_bonus else "JUMP"
 		_set_rec_pip("jump", jump_ready, MINT)
 		_set_rec_pip("up", up_ready, EMBER)
 		_set_rec_pip("side", side_ready, SKY)
@@ -1612,6 +1621,10 @@ func update(dt: float, player: Node, projectiles: Node, hide_banner := false) ->
 
 	# 7b. Glassmorphic Kit Status Pill + SPIDER-GUY's pulsing HUNCH sixth-sense badge
 	var strong := false
+	var custom_kit_style := false
+	var kit_fg := ICE
+	var kit_border := GLASS_BORDER
+	var kit_bg := Color(0.04, 0.06, 0.12, 0.84)
 	var parts: PackedStringArray = PackedStringArray()
 	if pb.root_t > 0.0:
 		parts.append("ROOTED · jump to break")
@@ -1647,6 +1660,72 @@ func update(dt: float, player: Node, projectiles: Node, hide_banner := false) ->
 			parts.append("RIME " + "▮".repeat(pb.ramp) + "▯".repeat(maxi(0, Kit.RAMP_MAX - pb.ramp)))
 		if not pb.grounded:
 			parts.append("HOP %s  DASH %s" % ["○" if pb.used_up else "●", "○" if pb.used_side else "●"])
+	if player.fighter == "gambler":
+		var warn_cc := pb.root_t > 0.0 or pb.web_t > 0.0
+		if pb.gamble_buff_t > 0.0:
+			match pb.gamble_buff:
+				"speed":
+					parts.append("⚡ SPEED %.1fs" % pb.gamble_buff_t)
+					if not warn_cc:
+						custom_kit_style = true
+						kit_fg = Color("#7df6ff")
+						kit_border = Color(0.30, 0.94, 1.0, 0.84)
+						kit_bg = Color(0.03, 0.09, 0.14, 0.88)
+				"strength":
+					parts.append("★ STRENGTH %.1fs" % pb.gamble_buff_t)
+					if not warn_cc:
+						custom_kit_style = true
+						kit_fg = Color("#ff6b7c")
+						kit_border = Color(0.98, 0.28, 0.38, 0.86)
+						kit_bg = Color(0.14, 0.04, 0.06, 0.88)
+				"jump":
+					parts.append("⬆ +1 JUMP %.1fs" % pb.gamble_buff_t)
+					if not warn_cc:
+						custom_kit_style = true
+						kit_fg = Color("#78f7ba")
+						kit_border = Color(0.34, 0.95, 0.66, 0.84)
+						kit_bg = Color(0.03, 0.11, 0.08, 0.88)
+				"jackpot":
+					parts.append("777 JACKPOT %.1fs" % pb.gamble_buff_t)
+					strong = true
+					if not warn_cc:
+						var jpulse := 0.5 + 0.5 * sin(_clock * 14.0)
+						custom_kit_style = true
+						kit_fg = Color("#ffe066").lerp(WHITE, jpulse * 0.28)
+						kit_border = Color(1.0, 0.84, 0.28, 0.84 + 0.14 * jpulse)
+						kit_bg = Color(0.14, 0.10, 0.03, 0.90)
+				_:
+					parts.append("SLOTS %.1fs" % pb.gamble_buff_t)
+		elif pb.slot_cd > 0.0:
+			parts.append("SLOTS %.0fs" % ceilf(pb.slot_cd))
+
+		var ch: int = clampi(pb.rr_chambers, 0, 6)
+		if pb.rr_flash_t > 0.0 and pb.rr_last == "bang":
+			parts.append("BANG! LIVE!")
+			strong = true
+			var bpulse := 0.5 + 0.5 * sin(_clock * 24.0)
+			custom_kit_style = true
+			kit_fg = Color("#ffd95a").lerp(Color("#ff5268"), 0.25 + 0.45 * bpulse)
+			kit_border = Color("#ff3b57").lerp(GOLD, 0.45 + 0.45 * bpulse)
+			kit_bg = Color(0.18, 0.04, 0.06, 0.92)
+		elif pb.rr_flash_t > 0.0 and pb.rr_last == "click":
+			parts.append("CLICK! (%d/6)" % ch)
+			if not warn_cc:
+				custom_kit_style = true
+				kit_fg = Color("#f2e8cc")
+				kit_border = Color("#e0c47a").lerp(Color("#d8e2f0"), 0.35)
+				kit_bg = Color(0.08, 0.08, 0.12, 0.88)
+		else:
+			parts.append("REVOLVER " + "●".repeat(ch) + "○".repeat(6 - ch))
+			if ch == 1 and not custom_kit_style and not warn_cc:
+				var tpulse := 0.5 + 0.5 * sin(_clock * 9.0)
+				custom_kit_style = true
+				kit_fg = Color("#ffd0d8").lerp(Color("#ffe29a"), 0.35 * tpulse)
+				kit_border = Color("#f53b57").lerp(GOLD, 0.25 + 0.30 * tpulse)
+				kit_bg = Color(0.11, 0.04, 0.07, 0.86)
+
+		if not pb.grounded:
+			parts.append("SPLASH %s" % ("○" if pb.used_up else "●"))
 
 	# Tuck Kit Pill neatly beneath Move Pill when neither Float nor Arc Charge bar is visible
 	var has_mid_bar: bool = _float_wrap.modulate.a > 0.02 or _charge_wrap.modulate.a > 0.02
@@ -1658,7 +1737,11 @@ func update(dt: float, player: Node, projectiles: Node, hide_banner := false) ->
 	if show_kit:
 		kit_label.text = "   ·   ".join(parts)
 		var f_acc := fighter_accent(player.fighter)
-		if strong:
+		if custom_kit_style:
+			kit_label.add_theme_color_override("font_color", kit_fg)
+			_kit_pill_style.border_color = kit_border
+			_kit_pill_style.bg_color = kit_bg
+		elif strong:
 			kit_label.add_theme_color_override("font_color", Color("#ffd67a"))
 			_kit_pill_style.border_color = Color(1.0, 0.80, 0.38, 0.82)
 			_kit_pill_style.bg_color = Color(0.10, 0.07, 0.04, 0.86)
@@ -1732,6 +1815,16 @@ func _update_status_chips(pb: Body) -> void:
 		active.append("iced")
 	if pb.brace_t > 0.0:
 		active.append("brace")
+	if pb.gamble_buff_t > 0.0:
+		match pb.gamble_buff:
+			"speed":
+				active.append("gamble_speed")
+			"strength":
+				active.append("gamble_strength")
+			"jump":
+				active.append("gamble_jump")
+			"jackpot":
+				active.append("gamble_jackpot")
 	if pb.invuln > 0.0:
 		active.append("invuln")
 	if pb.damage >= 100.0:
@@ -1765,11 +1858,11 @@ func _update_status_chips(pb: Body) -> void:
 			else:
 				chip.visible = false
 
-	# Subtle urgency pulse on DANGER or HELD! status chips
+	# Subtle urgency / jackpot shimmer pulse on DANGER, HELD!, or 777! status chips
 	for i in shown_count:
 		var skey: String = active[i]
-		if skey == "danger" or skey == "held":
-			_status_chips[i].modulate.a = 0.78 + 0.22 * sin(_clock * 10.0)
+		if skey == "danger" or skey == "held" or skey == "gamble_jackpot":
+			_status_chips[i].modulate.a = 0.78 + 0.22 * sin(_clock * (12.0 if skey == "gamble_jackpot" else 10.0))
 
 
 func _set_rec_pip(key: String, ready: bool, on_color: Color) -> void:

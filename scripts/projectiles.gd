@@ -21,6 +21,12 @@ extends Node3D
 ##   frag   = MASTER CAPTAIN GUY's TUMBLE FRAG: bounces on the stage, goes off after a fixed fuse (area blast)
 ##   cling  = his CLING CHARGE: sticks to the foe or the floor, goes off a fixed delay later
 ##            "shot" with burst + gap = his BURST CARBINE rounds; with a "charge" move = his ARC PISTOL bolt
+##   chips  = RESTLESS GAMBLER's POKER CHIPS: fanned 3-chip spread flying straight along aim
+##   slot   = visual-only floating holographic 3-reel Slot Machine tracking above the caster
+##   cardsplash = upward exploding fountain of spinning playing cards hitting foes around the caster
+##   cardboom   = 360° radial detonation of razor playing cards launching nearby foes outward
+##   roulette   = warning ring on target + huge hovering Roulette Table that plummets down and shatters
+##   rr_shot    = RUSSIAN ROULETTE: blank powder puff poke or devastating golden-crimson live magnum blast
 ## Spec extras: hand = "wand" (cast from the right hand), max_alive = how many of this spell may exist
 ## at once (the oldest is removed), kb_travel = knock back along the spell's travel direction,
 ## kb_away = knock back away from the spell's centre, bounces = how many times it rebounds off the
@@ -173,8 +179,8 @@ func cast(owner: Body, yaw: float, pitch: float, target: Body, fighter: String, 
 				old.node.queue_free()
 			live.erase(old)
 	var s := {"spec": spec, "shape": spec.shape, "owner": owner, "target": target, "fighter": fighter,
-		"kind": kind, "dir": dir, "yaw": yaw, "t": 0.0, "life": spec.life, "delay": spec.get("delay", 0.0),
-		"r": spec.radius, "pos": hand, "vel": Vector3(), "node": null, "side": Vector3()}
+		"kind": kind, "dir": dir, "yaw": yaw, "t": 0.0, "life": float(spec.get("life", 0.5)), "delay": float(spec.get("delay", 0.0)),
+		"r": float(spec.get("radius", 0.5)), "pos": hand, "vel": Vector3(), "node": null, "side": Vector3()}
 	match spec.shape:
 		"ball":
 			if spec.get("aim", "") == "down":
@@ -226,11 +232,87 @@ func cast(owner: Body, yaw: float, pitch: float, target: Body, fighter: String, 
 		"stream", "orb", "homing":
 			s.vel = look * spec.speed
 			s.pos += look * spec.get("lead", 0.0)        # appear a little way out, not in your face
-	s.base = s.pos
+		"chips":                                      # RESTLESS GAMBLER's POKER CHIPS: rapid 3-chip fanned spread
+			_cast_chips(s, spec, look)
+			return
+		"slot":                                       # RESTLESS GAMBLER's SLOT MACHINE: visual-only 3-reel hologram
+			var ahead_s: float = float(spec.get("ahead", 0.0))
+			s.pos = owner.pos + Vector3(0.0, 2.75, 0.0) + fwd * ahead_s
+			s.spent = true                            # visual-only: never hits anyone or triggers Hunch
+		"cardsplash":                                 # RESTLESS GAMBLER's CARD SPLASH: upward playing-card fountain
+			s.r = float(spec.get("radius", 2.2))
+			s.life = float(spec.get("life", 0.28))
+			s.pos = owner.pos + Vector3(0.0, float(spec.get("up", 0.9)), 0.0) + fwd * float(spec.get("ahead", 0.0))
+		"cardboom":                                   # RESTLESS GAMBLER's CARD EXPLOSION: 360° razor-card detonation
+			s.r = float(spec.get("radius", 2.9))
+			s.life = float(spec.get("life", 0.30))
+			s.pos = owner.pos + Vector3(0.0, float(spec.get("up", 1.0)), 0.0) + fwd * float(spec.get("ahead", 0.0))
+		"roulette":                                   # RESTLESS GAMBLER's ROULETTE TABLE: overhead casino drop
+			var max_rng: float = float(spec.get("max_range", 16.0))
+			var ahead_r: float = float(spec.get("ahead", 5.0))
+			var drop_h: float = float(spec.get("drop_h", 11.0))
+			var spd_r: float = float(spec.get("speed", 30.0))
+			s.delay = float(spec.get("delay", 0.34))
+			var tx: float = owner.pos.x + fwd.x * ahead_r
+			var tz: float = owner.pos.z + fwd.z * ahead_r
+			var ref_y: float = owner.pos.y
+			if target != null and Vector2(target.pos.x - owner.pos.x, target.pos.z - owner.pos.z).length() <= max_rng:
+				tx = target.pos.x
+				tz = target.pos.z
+				ref_y = target.pos.y
+			var gr: float = _ground_y(Vector3(tx, ref_y + 0.5, tz))
+			s.has_floor = not is_nan(gr)
+			s.ground = ref_y if is_nan(gr) else gr
+			s.drop_x = tx
+			s.drop_z = tz
+			s.drop_y = float(s.ground) + drop_h
+			s.pos = Vector3(tx, float(s.drop_y), tz)
+			s.vel = Vector3(0.0, -spd_r, 0.0)
+			s.base = Vector3(tx, float(s.ground), tz)
+		"rr_shot":                                    # RESTLESS GAMBLER's RUSSIAN ROULETTE: blank click or live magnum
+			var is_live: bool = bool(spec.get("live", false))
+			var spd_rr: float = float(spec.get("speed", 42.0 if is_live else 34.0))
+			var lead_rr: float = float(spec.get("lead", 0.55))
+			s.live_round = is_live
+			s.vel = look * spd_rr
+			s.pos = (s.pos as Vector3) + look * lead_rr
+			s.prev_pos = s.pos
+	if spec.shape != "roulette":
+		s.base = s.pos
 	s.node = _make_visual(s)
-	if is_inside_tree() and spec.shape == "burst":
-		_spawn_burst_cast_fx(s)
+	if is_inside_tree():
+		if spec.shape == "burst":
+			_spawn_burst_cast_fx(s)
+		elif spec.shape == "cardsplash":
+			_spawn_cardsplash_cast_fx(s)
+		elif spec.shape == "cardboom":
+			_spawn_cardboom_cast_fx(s)
+		elif spec.shape == "rr_shot":
+			_spawn_rr_muzzle_fx(s.pos, look, bool(s.get("live_round", false)))
 	live.append(s)
+
+
+## RESTLESS GAMBLER's POKER CHIPS: crisp rapid 3-chip fanned spread straight along aim.
+func _cast_chips(base: Dictionary, spec: Dictionary, look: Vector3) -> void:
+	var n: int = int(spec.get("count", 3))
+	var spread_deg: float = float(spec.get("spread", 7.5))
+	var spd: float = float(spec.get("speed", 26.0))
+	var life_c: float = float(spec.get("life", 0.48))
+	var rad_c: float = float(spec.get("radius", 0.34))
+	var lead_c: float = float(spec.get("lead", 0.45))
+	var base_pos: Vector3 = base.pos
+	for k: int in n:
+		var ang: float = deg_to_rad(spread_deg) * (float(k) - float(n - 1) * 0.5) if n > 1 else 0.0
+		var v: Vector3 = look.rotated(Vector3.UP, ang).normalized()
+		var s: Dictionary = base.duplicate()
+		s.life = life_c
+		s.r = rad_c
+		s.vel = v * spd
+		s.pos = base_pos + v * lead_c
+		s.base = s.pos
+		s.chip_idx = k
+		s.node = _make_visual(s)
+		live.append(s)
 
 
 ## The Bender's element shots: along your aim (or dropped ahead), optionally lobbed, curving up,
@@ -425,6 +507,12 @@ func tick(dt: float) -> void:
 		if s.shape == "frag" or s.shape == "cling":
 			_tick_grenade(s, i, dt)
 			continue
+		if s.shape == "slot":
+			_tick_slot(s, i)
+			continue
+		if s.shape == "roulette":
+			_tick_roulette(s, i, dt)
+			continue
 		if s.has("rel") and s.t < s.delay:          # a BURST CARBINE round still in the gun
 			if s.owner.hitstun > 0.0:                  # the CAPTAIN got hit: the rest of the burst is cancelled
 				if s.node:
@@ -455,8 +543,10 @@ func tick(dt: float) -> void:
 					axis = Vector3.UP
 				cur = cur.rotated(axis.normalized(), minf(ang, s.spec.turn * dt)).normalized()
 			s.vel = cur * s.spec.speed
-		if s.shape in ["ball", "stream", "orb", "homing"]:
+		if s.shape in ["ball", "stream", "orb", "homing", "chips", "rr_shot"]:
 			var before: Vector3 = s.pos
+			if s.shape == "rr_shot":
+				s.prev_pos = before
 			s.pos += s.vel * dt
 			if s.spec.get("bounces", 0) > s.get("bounced", 0):
 				var top := _ground_under(before, s.pos)
@@ -478,14 +568,15 @@ func tick(dt: float) -> void:
 			if not is_nan(floor_y):
 				s.pos.y = floor_y
 				landed = true
-		var done: bool = age >= s.life or _in_solid(s.pos) and s.shape != "icicles" and s.shape != "pillar"
+		var ignore_solid: bool = s.shape == "icicles" or s.shape == "pillar" or s.shape == "cardsplash" or s.shape == "cardboom"
+		var done: bool = age >= s.life or (_in_solid(s.pos) and not ignore_solid)
 		if not done and not s.get("spent", false) and _touches(s, s.target):
 			s.spent = true
 			var tgt: Body = s.target
 			var kyaw: float = s.yaw
 			if s.spec.get("kb_travel", false) and Vector2(s.vel.x, s.vel.z).length() > 0.01:
 				kyaw = atan2(-s.vel.x, -s.vel.z)        # knocked along the way the spell was flying
-			if s.spec.get("kb_away", false) and Vector2(tgt.pos.x - s.pos.x, tgt.pos.z - s.pos.z).length() > 0.01:
+			if (s.spec.get("kb_away", false) or s.shape == "cardboom") and Vector2(tgt.pos.x - s.pos.x, tgt.pos.z - s.pos.z).length() > 0.01:
 				kyaw = atan2(-(tgt.pos.x - s.pos.x), -(tgt.pos.z - s.pos.z))   # blown away from the centre
 			var kb: float
 			var dealt: float
@@ -498,6 +589,10 @@ func tick(dt: float) -> void:
 			elif m.has("charge"):                       # MASTER CAPTAIN GUY's ARC PISTOL: the bolt's charge sets its power
 				kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter, s.charge)
 				dealt = Kit.charged(m, s.charge).dmg
+			elif s.fighter == "gambler":                # RESTLESS GAMBLER: apply Strength buff multiplier on all projectile hits
+				var mult: float = Kit.gambler_strength_mult(s.owner)
+				kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter, 0.0, mult)
+				dealt = float(m.dmg) * mult
 			else:
 				kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter)
 				dealt = float(m.dmg)
@@ -510,7 +605,7 @@ func tick(dt: float) -> void:
 				_spawn_root_shackles_fx(tgt, root_style, tgt.root_t)
 			if m.has("yank"):
 				_spawn_reel_connect_fx(tgt.pos + Vector3(0, 1.0, 0), s.owner.pos + Vector3(0, Tune.EYE - 0.25, 0))
-			if s.shape != "icicles" and s.shape != "burst" and s.shape != "pillar":
+			if s.shape != "icicles" and s.shape != "burst" and s.shape != "pillar" and s.shape != "cardsplash" and s.shape != "cardboom":
 				done = true                       # a flying spell stops on the hit
 		if landed and not done:
 			done = true
@@ -524,6 +619,80 @@ func tick(dt: float) -> void:
 			if s.node:
 				s.node.queue_free()
 			live.remove_at(i)
+
+
+## RESTLESS GAMBLER's visual-only floating holographic 3-Reel Slot Machine.
+func _tick_slot(s: Dictionary, i: int) -> void:
+	var owner: Body = s.owner
+	if owner != null:
+		var ahead_s: float = float(s.spec.get("ahead", 0.0))
+		s.pos = owner.pos + Vector3(0.0, 2.75, 0.0) + Combat.fwd_of(float(s.yaw)) * ahead_s
+	_update_visual(s)
+	if float(s.t) >= float(s.delay) + float(s.life):
+		_spawn_slot_complete_fx(s.pos)
+		if s.node:
+			s.node.queue_free()
+		live.remove_at(i)
+
+
+## RESTLESS GAMBLER's ROULETTE TABLE: hovers over warning ring during delay, then plummets straight down,
+## crushing/spiking anyone it contacts and shattering when it hits the stage floor or expires.
+func _tick_roulette(s: Dictionary, i: int, dt: float) -> void:
+	var delay_t: float = float(s.delay)
+	if float(s.t) < delay_t:
+		_update_visual(s)
+		return
+	var age: float = float(s.t) - delay_t
+	var before: Vector3 = s.pos
+	s.pos = before + (s.vel as Vector3) * dt
+	var tgt: Body = s.target
+	var rad: float = float(s.r)
+	if not bool(s.get("spent", false)) and tgt != null and tgt.invuln <= 0.0:
+		var hd: float = Vector2(tgt.pos.x - (s.pos as Vector3).x, tgt.pos.z - (s.pos as Vector3).z).length()
+		var hit_band: bool = hd <= rad + BODY_R and tgt.pos.y <= before.y + 0.55 and tgt.pos.y + Tune.HEIGHT >= (s.pos as Vector3).y - 0.35
+		if hit_band:
+			_apply_roulette_hit(s, tgt)
+	var crashed: bool = false
+	var fl: float = _ground_under(before, s.pos)
+	if not is_nan(fl):
+		var p_crash: Vector3 = s.pos
+		p_crash.y = fl
+		s.pos = p_crash
+		crashed = true
+		if not bool(s.get("spent", false)) and tgt != null and tgt.invuln <= 0.0:
+			var hd2: float = Vector2(tgt.pos.x - p_crash.x, tgt.pos.z - p_crash.z).length()
+			if hd2 <= rad + BODY_R and tgt.pos.y <= p_crash.y + 1.1 and tgt.pos.y + Tune.HEIGHT >= p_crash.y - 0.35:
+				_apply_roulette_hit(s, tgt)
+		if not blocks.is_empty():
+			var m_blk: Dictionary = Combat.move(s.fighter, s.kind, s.dir)
+			_chip_at(p_crash, float(m_blk.dmg))
+	elif age >= float(s.life):
+		crashed = true
+	_update_visual(s)
+	if crashed:
+		_spawn_roulette_crash_fx(s.pos, rad)
+		if s.node:
+			s.node.queue_free()
+		live.remove_at(i)
+
+
+func _apply_roulette_hit(s: Dictionary, tgt: Body) -> void:
+	s.spent = true
+	var kyaw: float = float(s.yaw)
+	var m: Dictionary = Combat.move(s.fighter, s.kind, s.dir)
+	var kb: float
+	var dealt: float
+	if s.fighter == "gambler":
+		var mult: float = Kit.gambler_strength_mult(s.owner)
+		kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter, 0.0, mult)
+		dealt = float(m.dmg) * mult
+	else:
+		kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter)
+		dealt = float(m.dmg)
+	hit.emit(kb, Combat.is_special(s.kind), dealt, Combat.move_name(s.kind, s.dir, s.fighter))
+	struck.emit(tgt, kb, Combat.is_special(s.kind), dealt)
+	if is_inside_tree():
+		_spawn_ring_fx(tgt.pos + Vector3(0.0, 1.0, 0.0), Basis.IDENTITY, 0.35, float(s.r) * 1.45, 0.24, 0.04, 0.26, Color("#ffd24a"), 0.94, 8.0)
 
 
 ## The hand: closes on whoever is in reach during its short window, then holds them.
@@ -626,6 +795,16 @@ func _touches(s: Dictionary, tgt: Body) -> bool:
 	if s.shape == "icicles" or s.shape == "pillar":   # a column: radius around the spot, up to its height
 		var hd := Vector2(tgt.pos.x - p.x, tgt.pos.z - p.z).length()
 		return hd <= s.r + BODY_R and tgt.pos.y > p.y - Tune.HEIGHT and tgt.pos.y < p.y + s.spec.height
+	if s.shape == "rr_shot" and s.has("prev_pos"):    # fast magnum round: swept segment vs capsule so it never tunnels
+		var a: Vector3 = s.prev_pos
+		var ab: Vector3 = p - a
+		var ab_len2: float = ab.length_squared()
+		var mid_y: float = clampf((a.y + p.y) * 0.5, tgt.pos.y, tgt.pos.y + Tune.HEIGHT)
+		var q_tgt := Vector3(tgt.pos.x, mid_y, tgt.pos.z)
+		var u: float = clampf((q_tgt - a).dot(ab) / ab_len2, 0.0, 1.0) if ab_len2 > 0.00001 else 1.0
+		var pt: Vector3 = a + ab * u
+		var closest_rr := Vector3(tgt.pos.x, clampf(pt.y, tgt.pos.y, tgt.pos.y + Tune.HEIGHT), tgt.pos.z)
+		return pt.distance_to(closest_rr) <= float(s.r) + BODY_R
 	# a sphere vs the fighter's capsule
 	var closest := Vector3(tgt.pos.x, clampf(p.y, tgt.pos.y, tgt.pos.y + Tune.HEIGHT), tgt.pos.z)
 	return p.distance_to(closest) <= s.r + BODY_R
@@ -1075,6 +1254,18 @@ func _ensure_mesh_cache() -> void:
 	cyl_seg.radial_segments = 6
 	cyl_seg.rings = 1
 	_mesh_cache.cyl_seg = cyl_seg
+
+	var chip_cyl := CylinderMesh.new()
+	chip_cyl.top_radius = 1.0
+	chip_cyl.bottom_radius = 1.0
+	chip_cyl.height = 1.0
+	chip_cyl.radial_segments = 16
+	chip_cyl.rings = 1
+	_mesh_cache.chip_cyl = chip_cyl
+
+	var card_m := BoxMesh.new()
+	card_m.size = Vector3(0.24, 0.36, 0.018)
+	_mesh_cache.card = card_m
 
 
 func _build_boulder_mesh(seed_val: int) -> ArrayMesh:
@@ -1828,6 +2019,17 @@ func _make_visual(s: Dictionary) -> Node3D:
 				r2.name = "Ring2"
 				root.add_child(r2)
 				root.add_child(_light("#ff9c38", 3.6, 7.8))
+			elif s.fighter == "gambler":
+				# RESTLESS GAMBLER's KICKSLAM shockwave: velvet crimson & jackpot gold rings
+				root.add_child(_mi(_mesh_cache.sphere, _glow_mat("#fff6d6", 0.96), Vector3.ZERO, Vector3.ONE * (r_b * 0.40)))
+				root.add_child(_mi(_mesh_cache.sphere, _glow_mat("#ff2244", 0.58), Vector3.ZERO, Vector3.ONE * (r_b * 0.78)))
+				var r1 := _mi(_mesh_cache.ring, _glow_mat("#ffd24a", 0.94), Vector3.ZERO, Vector3(r_b * 1.12, 0.22, r_b * 1.12))
+				r1.name = "Ring1"
+				root.add_child(r1)
+				var r2 := _mi(_mesh_cache.ring, _glow_mat("#ff3355", 0.88), Vector3(0, 0.14, 0), Vector3(r_b * 0.88, 0.18, r_b * 0.88), Vector3(0.26, 0.2, -0.22))
+				r2.name = "Ring2"
+				root.add_child(r2)
+				root.add_child(_light("#ffd24a", 3.6, 7.8))
 			else:
 				var fiery := color == "#ffb35a"
 				var accent := "#ff6b1a" if fiery else "#66ecff"
@@ -1902,6 +2104,180 @@ func _make_visual(s: Dictionary) -> Node3D:
 				var rot2 := Vector3(sin(a2) * 0.52, a2, -cos(a2) * 0.52)
 				spikes.add_child(_mi(_mesh_cache.crystal, tip_mat, pos2 + Vector3(0, h2 * 0.42, 0), Vector3(0.13, h2, 0.13), rot2))
 			root.add_child(_light("#7ce8ff", 2.5, 5.8))
+
+		"chips":                                    # RESTLESS GAMBLER's POKER CHIPS: sculpted spinning casino poker chip
+			var r_ch: float = float(s.r)
+			var spin_c := Node3D.new()
+			spin_c.name = "Spin"
+			root.add_child(spin_c)
+			var chip_idx: int = int(s.get("chip_idx", 1))
+			var rim_hex: String = "#d91e3a" if chip_idx != 1 else "#c41634"
+			var rim_mat := StandardMaterial3D.new()
+			rim_mat.albedo_color = Color(rim_hex)
+			rim_mat.metallic = 0.25
+			rim_mat.roughness = 0.32
+			rim_mat.emission_enabled = true
+			rim_mat.emission = Color("#ff2244")
+			rim_mat.emission_energy_multiplier = 0.48
+			var ivory_mat := StandardMaterial3D.new()
+			ivory_mat.albedo_color = Color("#fff8e6")
+			ivory_mat.roughness = 0.28
+			ivory_mat.emission_enabled = true
+			ivory_mat.emission = Color("#fff2cc")
+			ivory_mat.emission_energy_multiplier = 0.38
+			var gold_mat := StandardMaterial3D.new()
+			gold_mat.albedo_color = Color("#ffd24a")
+			gold_mat.metallic = 0.85
+			gold_mat.roughness = 0.20
+			gold_mat.emission_enabled = true
+			gold_mat.emission = Color("#ffb828")
+			gold_mat.emission_energy_multiplier = 0.65
+			var disc_r: float = r_ch * 0.96
+			var disc_h: float = maxf(0.065, r_ch * 0.22)
+			# Crimson main casino chip disc
+			spin_c.add_child(_mi(_mesh_cache.chip_cyl, rim_mat, Vector3.ZERO, Vector3(disc_r, disc_h, disc_r)))
+			# 6 crisp ivory casino edge stripes inlaid around the circumference
+			var stripe_m := BoxMesh.new()
+			stripe_m.size = Vector3(disc_r * 2.04, disc_h * 1.04, disc_r * 0.26)
+			for k: int in 3:
+				spin_c.add_child(_mi(stripe_m, ivory_mat, Vector3.ZERO, Vector3.ONE, Vector3(0.0, float(k) * PI / 3.0, 0.0)))
+			# Recessed golden trim ring + inner ivory face medallion + glowing center diamond suit
+			spin_c.add_child(_mi(_mesh_cache.chip_cyl, gold_mat, Vector3.ZERO, Vector3(disc_r * 0.72, disc_h * 1.12, disc_r * 0.72)))
+			spin_c.add_child(_mi(_mesh_cache.chip_cyl, ivory_mat, Vector3.ZERO, Vector3(disc_r * 0.56, disc_h * 1.22, disc_r * 0.56)))
+			spin_c.add_child(_mi(_mesh_cache.spark, _glow_mat("#ffd24a", 0.96), Vector3.ZERO,
+				Vector3(disc_r * 0.34, disc_h * 1.38, disc_r * 0.34), Vector3(0.0, PI * 0.25, 0.0)))
+			# Luminous golden rim halo for fast-motion clarity
+			spin_c.add_child(_mi(_mesh_cache.ring_thin, _glow_mat("#ffd24a", 0.82), Vector3.ZERO, Vector3(disc_r * 1.12, 0.08, disc_r * 1.12)))
+			if chip_idx == 1:
+				root.add_child(_light("#ffd24a", 1.8, 4.2))
+
+		"slot":                                     # RESTLESS GAMBLER's SLOT MACHINE: holographic 3-reel arcade cabinet
+			_build_slot_visual(root, s)
+
+		"cardsplash":                               # RESTLESS GAMBLER's CARD SPLASH: upward exploding fountain of 12 playing cards
+			var r_cs: float = float(s.r)
+			var cards_n := Node3D.new()
+			cards_n.name = "Cards"
+			root.add_child(cards_n)
+			var card_list: Array[Dictionary] = []
+			var iv_mat := _glow_mat("#fff8ea", 0.95, false)
+			var gold_trim := _glow_mat("#ffd24a", 0.94, true)
+			var crim_suit := _glow_mat("#ff2244", 0.96, true)
+			var gold_suit := _glow_mat("#ffbe28", 0.96, true)
+			for k: int in 12:
+				var a: float = float(k) * TAU / 12.0 + float(k % 3) * 0.14
+				var c_root := Node3D.new()
+				c_root.name = "C%d" % k
+				c_root.add_child(_mi(_mesh_cache.card, iv_mat))
+				c_root.add_child(_mi(_mesh_cache.card, gold_trim, Vector3.ZERO, Vector3(1.08, 1.06, 0.65)))
+				var suit_m: Material = crim_suit if k % 2 == 0 else gold_suit
+				c_root.add_child(_mi(_mesh_cache.spark, suit_m, Vector3(0.0, 0.0, 0.011), Vector3(0.10, 0.10, 0.008), Vector3(0.0, 0.0, PI * 0.25)))
+				c_root.add_child(_mi(_mesh_cache.spark, suit_m, Vector3(0.0, 0.0, -0.011), Vector3(0.10, 0.10, 0.008), Vector3(0.0, 0.0, PI * 0.25)))
+				cards_n.add_child(c_root)
+				card_list.append({
+					"dir": Vector3(cos(a), 0.0, sin(a)),
+					"rad": r_cs * (0.45 + 0.50 * float((k * 5) % 4) / 3.0),
+					"up_h": 1.65 + 0.42 * float(k % 4),
+					"spin": Vector3(10.0 + float(k % 3) * 4.5, 13.0 + float(k % 4) * 3.5, 8.0 + float(k % 2) * 6.0),
+					"phase": float(k) * 0.55,
+				})
+			s._cards = card_list
+			var r1 := _mi(_mesh_cache.ring, _glow_mat("#ffd24a", 0.94), Vector3(0.0, -0.35, 0.0), Vector3(r_cs * 0.45, 0.22, r_cs * 0.45))
+			r1.name = "Ring1"
+			root.add_child(r1)
+			var r2 := _mi(_mesh_cache.ring_thin, _glow_mat("#ff3355", 0.86), Vector3(0.0, 0.05, 0.0), Vector3(r_cs * 0.35, 0.16, r_cs * 0.35))
+			r2.name = "Ring2"
+			root.add_child(r2)
+			var core_f := _mi(_mesh_cache.sphere_lo, _glow_mat("#fff0b5", 0.72), Vector3(0.0, 0.1, 0.0), Vector3(r_cs * 0.32, r_cs * 0.55, r_cs * 0.32))
+			core_f.name = "Flash"
+			root.add_child(core_f)
+			var l_cs := _light("#ffd24a", 3.4, 7.2)
+			l_cs.name = "Light"
+			root.add_child(l_cs)
+
+		"cardboom":                                 # RESTLESS GAMBLER's CARD EXPLOSION: 360° detonation of 16 razor cards
+			var r_cb: float = float(s.r)
+			var cards_b := Node3D.new()
+			cards_b.name = "Cards"
+			root.add_child(cards_b)
+			var boom_cards: Array[Dictionary] = []
+			var iv_b := _glow_mat("#fff8ec", 0.96, false)
+			var edge_crim := _glow_mat("#ff2244", 0.96, true)
+			var edge_gold := _glow_mat("#ffd24a", 0.96, true)
+			for k: int in 16:
+				var az: float = float(k) * TAU / 16.0
+				var el: float = -0.32 + 0.64 * float(k % 4) / 3.0
+				var dir3 := Vector3(cos(az) * cos(el), sin(el), sin(az) * cos(el)).normalized()
+				var c_root := Node3D.new()
+				c_root.name = "C%d" % k
+				c_root.add_child(_mi(_mesh_cache.card, iv_b, Vector3.ZERO, Vector3(1.18, 1.18, 1.0)))
+				c_root.add_child(_mi(_mesh_cache.card, edge_crim if k % 2 == 0 else edge_gold, Vector3.ZERO, Vector3(1.34, 1.30, 0.70)))
+				c_root.add_child(_mi(_mesh_cache.spark, edge_gold if k % 2 == 0 else edge_crim, Vector3(0.0, 0.0, 0.013),
+					Vector3(0.11, 0.11, 0.008), Vector3(0.0, 0.0, PI * 0.25)))
+				cards_b.add_child(c_root)
+				boom_cards.append({
+					"dir": dir3,
+					"dist": r_cb * (0.95 + 0.26 * float(k % 3) / 2.0),
+					"spin": Vector3(16.0 + float(k % 3) * 5.0, 22.0 + float(k % 4) * 4.0, 14.0),
+				})
+			s._cards = boom_cards
+			# Double crimson/gold expanding shockwave rings + vertical cross-ring
+			var br1 := _mi(_mesh_cache.ring, _glow_mat("#ffd24a", 0.96), Vector3.ZERO, Vector3(r_cb * 0.4, 0.28, r_cb * 0.4))
+			br1.name = "Ring1"
+			root.add_child(br1)
+			var br2 := _mi(_mesh_cache.ring, _glow_mat("#ff2244", 0.92), Vector3.ZERO, Vector3(r_cb * 0.35, 0.24, r_cb * 0.35), Vector3(0.45, 0.2, -0.35))
+			br2.name = "Ring2"
+			root.add_child(br2)
+			# Bright central flash dome
+			var flash_b := Node3D.new()
+			flash_b.name = "Flash"
+			flash_b.add_child(_mi(_mesh_cache.sphere, _glow_mat("#ffffff", 0.98), Vector3.ZERO, Vector3.ONE * (r_cb * 0.34)))
+			flash_b.add_child(_mi(_mesh_cache.sphere, _glow_mat("#ffd24a", 0.72), Vector3.ZERO, Vector3.ONE * (r_cb * 0.62)))
+			flash_b.add_child(_mi(_mesh_cache.sphere, _glow_mat("#ff2244", 0.38), Vector3.ZERO, Vector3.ONE * (r_cb * 0.92)))
+			root.add_child(flash_b)
+			var l_cb := _light("#ffaa28", 5.2, 11.0)
+			l_cb.name = "Light"
+			root.add_child(l_cb)
+
+		"roulette":                                 # RESTLESS GAMBLER's ROULETTE TABLE: warning target ring + huge spinning casino table
+			_build_roulette_visual(root, s)
+
+		"rr_shot":                                  # RESTLESS GAMBLER's RUSSIAN ROULETTE: blank click vs blinding live magnum blast
+			var is_live: bool = bool(s.get("live_round", false))
+			var r_rr: float = float(s.r)
+			if not is_live:
+				# Blank / CLICK: tiny snappy silver-white tracer pellet
+				root.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#f4f7fc", 0.94), Vector3(0.0, 0.0, -0.06),
+					Vector3(r_rr * 0.42, r_rr * 0.42, r_rr * 0.95)))
+				root.add_child(_mi(_mesh_cache.cone, _glow_mat("#c2cddb", 0.68), Vector3(0.0, 0.0, 0.24),
+					Vector3(r_rr * 0.34, 0.56, r_rr * 0.34), Vector3(PI * 0.5, 0.0, 0.0)))
+			else:
+				# LIVE ROUND / BANG!: blazing golden core slug + crimson-gold energy lance + 3 spiraling gold rings + flickering light
+				root.add_child(_mi(_mesh_cache.sphere, _glow_mat("#ffffff", 0.99), Vector3(0.0, 0.0, -0.24),
+					Vector3(r_rr * 0.56, r_rr * 0.56, r_rr * 1.45)))
+				root.add_child(_mi(_mesh_cache.sphere, _glow_mat("#ffd24a", 0.84), Vector3(0.0, 0.0, -0.18),
+					Vector3(r_rr * 0.88, r_rr * 0.88, r_rr * 1.85)))
+				# Elongated crimson-gold energy lance (tip pointing -Z, plasma wake trailing +Z)
+				root.add_child(_mi(_mesh_cache.crystal, _glow_mat("#fff4cc", 0.96), Vector3(0.0, 0.0, -0.42),
+					Vector3(r_rr * 0.48, 1.15, r_rr * 0.48), Vector3(-PI * 0.5, 0.0, 0.0)))
+				root.add_child(_mi(_mesh_cache.cone, _glow_mat("#ff2244", 0.82), Vector3(0.0, 0.0, 0.68),
+					Vector3(r_rr * 0.84, 2.35, r_rr * 0.84), Vector3(PI * 0.5, 0.0, 0.0)))
+				root.add_child(_mi(_mesh_cache.cone, _glow_mat("#ffd24a", 0.92), Vector3(0.0, 0.0, 0.42),
+					Vector3(r_rr * 0.44, 1.75, r_rr * 0.44), Vector3(PI * 0.5, 0.0, 0.0)))
+				# 3 spiraling golden shockwave rings along the magnum lance
+				var rr_rings := Node3D.new()
+				rr_rings.name = "Rings"
+				root.add_child(rr_rings)
+				for k: int in 3:
+					var rk := _mi(_mesh_cache.ring, _glow_mat("#ffd24a" if k != 1 else "#ff3355", 0.92),
+						Vector3(0.0, 0.0, -0.28 + float(k) * 0.48),
+						Vector3(r_rr * (1.25 - float(k) * 0.14), 0.16, r_rr * (1.25 - float(k) * 0.14)),
+						Vector3(PI * 0.5 + 0.18 * float(k - 1), 0.0, float(k) * 1.1))
+					rk.name = "R%d" % k
+					rr_rings.add_child(rk)
+				var rr_l := _light("#ffae28", 4.6, 9.2)
+				rr_l.name = "Light"
+				root.add_child(rr_l)
 
 	root.position = s.pos
 	return root
@@ -2035,6 +2411,217 @@ func _build_grab_visual(root: Node3D, s: Dictionary, color: String) -> void:
 	var b2 := _mi(_mesh_cache.ring_thin, _glow_mat("#78ecff", 0.86), Vector3.ZERO, Vector3(0.84, 0.14, 0.84), Vector3(-0.34, 0.4, -0.22))
 	b2.name = "B2"
 	bind.add_child(b2)
+
+
+## RESTLESS GAMBLER's floating holographic 3-Reel Slot Machine cabinet.
+func _build_slot_visual(root: Node3D, s: Dictionary) -> void:
+	root.rotation.y = float(s.yaw)
+	var cab := Node3D.new()
+	cab.name = "Cabinet"
+	root.add_child(cab)
+
+	var body_dark := _glow_mat("#2a0612", 0.86, false)
+	var body_crimson := _glow_mat("#d91e3a", 0.78, false)
+	var gold_mat := StandardMaterial3D.new()
+	gold_mat.albedo_color = Color("#ffd24a")
+	gold_mat.metallic = 0.88
+	gold_mat.roughness = 0.22
+	gold_mat.emission_enabled = true
+	gold_mat.emission = Color("#ffae24")
+	gold_mat.emission_energy_multiplier = 0.78
+
+	# Main ornate arcade cabinet silhouette (body + gold side trim pillars + arched marquee crown + coin tray)
+	var main_box := BoxMesh.new()
+	main_box.size = Vector3(1.18, 1.06, 0.54)
+	cab.add_child(_mi(main_box, body_crimson, Vector3(0.0, 0.0, 0.0)))
+	var win_back := BoxMesh.new()
+	win_back.size = Vector3(0.98, 0.46, 0.42)
+	cab.add_child(_mi(win_back, body_dark, Vector3(0.0, 0.06, -0.10)))
+	# Left & right golden trim pillars
+	var pillar_m := BoxMesh.new()
+	pillar_m.size = Vector3(0.11, 1.14, 0.60)
+	cab.add_child(_mi(pillar_m, gold_mat, Vector3(-0.60, 0.0, 0.0)))
+	cab.add_child(_mi(pillar_m, gold_mat, Vector3(0.60, 0.0, 0.0)))
+	# Top marquee crown & bottom gold coin tray
+	var crown_m := BoxMesh.new()
+	crown_m.size = Vector3(1.30, 0.16, 0.62)
+	cab.add_child(_mi(crown_m, gold_mat, Vector3(0.0, 0.58, 0.0)))
+	var crown_glow := BoxMesh.new()
+	crown_glow.size = Vector3(0.96, 0.12, 0.64)
+	cab.add_child(_mi(crown_glow, _glow_mat("#ff3355", 0.92), Vector3(0.0, 0.58, 0.0)))
+	var tray_m := BoxMesh.new()
+	tray_m.size = Vector3(1.26, 0.18, 0.70)
+	cab.add_child(_mi(tray_m, gold_mat, Vector3(0.0, -0.56, -0.05)))
+
+	# 3 spinning glowing reels (gold / crimson 7 / cyan / emerald symbol bands)
+	var reel_cols: Array[String] = ["#ffd24a", "#ff2244", "#38f0ff", "#28f07c"]
+	var band_m := BoxMesh.new()
+	band_m.size = Vector3(0.24, 0.10, 0.04)
+	for r_idx: int in 3:
+		var reel := Node3D.new()
+		reel.name = "Reel%d" % r_idx
+		reel.position = Vector3(-0.30 + float(r_idx) * 0.30, 0.06, -0.14)
+		cab.add_child(reel)
+		reel.add_child(_mi(_mesh_cache.chip_cyl, _glow_mat("#fff8e6", 0.92, false), Vector3.ZERO,
+			Vector3(0.19, 0.25, 0.19), Vector3(0.0, 0.0, PI * 0.5)))
+		for b_idx: int in 4:
+			var ang: float = float(b_idx) * PI * 0.5 + float(r_idx) * 0.4
+			var bcol: String = reel_cols[(b_idx + r_idx) % 4]
+			reel.add_child(_mi(band_m, _glow_mat(bcol, 0.96),
+				Vector3(0.0, sin(ang) * 0.195, cos(ang) * 0.195), Vector3.ONE, Vector3(-ang, 0.0, 0.0)))
+
+	# Glowing horizontal golden payline bar across the 3 reels (front and back so visible from all angles)
+	var pay_m := BoxMesh.new()
+	pay_m.size = Vector3(1.02, 0.028, 0.025)
+	cab.add_child(_mi(pay_m, _glow_mat("#ffe066", 0.92), Vector3(0.0, 0.06, -0.35)))
+	cab.add_child(_mi(pay_m, _glow_mat("#ffe066", 0.92), Vector3(0.0, 0.06, 0.29)))
+
+	# Right-side casino pull-lever arm
+	var lever := Node3D.new()
+	lever.name = "Lever"
+	lever.position = Vector3(0.68, -0.12, 0.0)
+	cab.add_child(lever)
+	var shaft_m := BoxMesh.new()
+	shaft_m.size = Vector3(0.055, 0.52, 0.055)
+	lever.add_child(_mi(shaft_m, gold_mat, Vector3(0.06, 0.26, 0.0), Vector3.ONE, Vector3(0.0, 0.0, -0.18)))
+	lever.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#ff2244", 0.98), Vector3(0.11, 0.54, 0.0), Vector3.ONE * 0.11))
+
+	# Top Jackpot Beacon Bulb (flashes wildly!)
+	var beacon := Node3D.new()
+	beacon.name = "Beacon"
+	beacon.position = Vector3(0.0, 0.80, 0.0)
+	cab.add_child(beacon)
+	beacon.add_child(_mi(_mesh_cache.chip_cyl, gold_mat, Vector3(0.0, -0.10, 0.0), Vector3(0.18, 0.10, 0.18)))
+	var bulb := _mi(_mesh_cache.sphere_lo, _glow_mat("#ffe878", 0.98), Vector3.ZERO, Vector3(0.18, 0.22, 0.18))
+	bulb.name = "Bulb"
+	beacon.add_child(bulb)
+	var flare := _mi(_mesh_cache.ring_thin, _glow_mat("#ffd24a", 0.90), Vector3.ZERO, Vector3(0.36, 0.10, 0.36))
+	flare.name = "Flare"
+	beacon.add_child(flare)
+	var bl := _light("#ffd24a", 3.2, 6.8)
+	bl.name = "BeaconLight"
+	beacon.add_child(bl)
+
+	# Holographic emitter ring underneath the floating cabinet
+	var holo_r := _mi(_mesh_cache.ring_thin, _glow_mat("#ffd24a", 0.82), Vector3(0.0, -0.78, 0.0), Vector3(0.76, 0.10, 0.76))
+	holo_r.name = "HoloRing"
+	root.add_child(holo_r)
+
+
+## RESTLESS GAMBLER's ROULETTE TABLE: warning target ring on stage + huge sculpted spinning casino table overhead.
+func _build_roulette_visual(root: Node3D, s: Dictionary) -> void:
+	var tr: float = maxf(float(s.r), 1.35)
+
+	# 1. Huge Sculpted Spinning Casino Roulette Table
+	var tbl := Node3D.new()
+	tbl.name = "Table"
+	root.add_child(tbl)
+
+	var mahog_mat := StandardMaterial3D.new()
+	mahog_mat.albedo_color = Color("#421910")
+	mahog_mat.roughness = 0.42
+	mahog_mat.metallic = 0.18
+	var mahog_hi := StandardMaterial3D.new()
+	mahog_hi.albedo_color = Color("#632518")
+	mahog_hi.roughness = 0.36
+	mahog_hi.metallic = 0.22
+	var felt_mat := StandardMaterial3D.new()
+	felt_mat.albedo_color = Color("#0d7a42")
+	felt_mat.roughness = 0.86
+	felt_mat.emission_enabled = true
+	felt_mat.emission = Color("#0c5e32")
+	felt_mat.emission_energy_multiplier = 0.35
+	var gold_mat := StandardMaterial3D.new()
+	gold_mat.albedo_color = Color("#f0be42")
+	gold_mat.metallic = 0.88
+	gold_mat.roughness = 0.22
+	gold_mat.emission_enabled = true
+	gold_mat.emission = Color("#ffbe32")
+	gold_mat.emission_energy_multiplier = 0.55
+
+	# Dark mahogany round/octagonal outer table base & raised bumper rim
+	tbl.add_child(_mi(_mesh_cache.chip_cyl, mahog_mat, Vector3(0.0, 0.0, 0.0), Vector3(tr * 1.06, 0.36, tr * 1.06)))
+	tbl.add_child(_mi(_mesh_cache.ring, mahog_hi, Vector3(0.0, 0.18, 0.0), Vector3(tr * 1.04, 0.28, tr * 1.04)))
+	tbl.add_child(_mi(_mesh_cache.ring_thin, gold_mat, Vector3(0.0, 0.22, 0.0), Vector3(tr * 1.08, 0.16, tr * 1.08)))
+	# Emerald felt top & glowing gold under-rim (so looking up from below reads unmistakably!)
+	tbl.add_child(_mi(_mesh_cache.chip_cyl, felt_mat, Vector3(0.0, 0.16, 0.0), Vector3(tr * 0.90, 0.12, tr * 0.90)))
+	tbl.add_child(_mi(_mesh_cache.ring, _glow_mat("#ffd24a", 0.90), Vector3(0.0, -0.20, 0.0), Vector3(tr * 0.96, 0.14, tr * 0.96)))
+	tbl.add_child(_mi(_mesh_cache.chip_cyl, _glow_mat("#0e8c4c", 0.55, false), Vector3(0.0, -0.19, 0.0), Vector3(tr * 0.84, 0.04, tr * 0.84)))
+
+	# Spinning roulette wheel bowl: alternating red/black pockets + emerald 0 + golden central turret
+	var wheel := Node3D.new()
+	wheel.name = "Wheel"
+	wheel.position = Vector3(0.0, 0.24, 0.0)
+	tbl.add_child(wheel)
+	var red_mat := StandardMaterial3D.new()
+	red_mat.albedo_color = Color("#d91e3a")
+	red_mat.roughness = 0.35
+	red_mat.emission_enabled = true
+	red_mat.emission = Color("#ff2244")
+	red_mat.emission_energy_multiplier = 0.45
+	var blk_mat := StandardMaterial3D.new()
+	blk_mat.albedo_color = Color("#16171e")
+	blk_mat.roughness = 0.35
+	var zero_mat := _glow_mat("#1ce878", 0.96)
+	var pocket_m := BoxMesh.new()
+	pocket_m.size = Vector3(tr * 0.24, 0.08, tr * 0.22)
+	var fret_m := BoxMesh.new()
+	fret_m.size = Vector3(0.03, 0.10, tr * 0.56)
+	for k: int in 12:
+		var a: float = float(k) * TAU / 12.0
+		var pmat: Material = zero_mat if k == 0 else (red_mat if k % 2 == 1 else blk_mat)
+		wheel.add_child(_mi(pocket_m, pmat,
+			Vector3(cos(a) * tr * 0.56, 0.02, sin(a) * tr * 0.56), Vector3.ONE, Vector3(0.0, -a, 0.0)))
+	for k: int in 6:
+		wheel.add_child(_mi(fret_m, gold_mat, Vector3(0.0, 0.03, 0.0), Vector3.ONE, Vector3(0.0, float(k) * PI / 6.0, 0.0)))
+	# Golden central spinner turret + 4 cross-handles
+	wheel.add_child(_mi(_mesh_cache.chip_cyl, gold_mat, Vector3(0.0, 0.12, 0.0), Vector3(tr * 0.28, 0.22, tr * 0.28)))
+	wheel.add_child(_mi(_mesh_cache.cone, gold_mat, Vector3(0.0, 0.32, 0.0), Vector3(tr * 0.18, 0.28, tr * 0.18)))
+	var handle_m := BoxMesh.new()
+	handle_m.size = Vector3(tr * 0.52, 0.055, 0.055)
+	for k: int in 2:
+		wheel.add_child(_mi(handle_m, gold_mat, Vector3(0.0, 0.36, 0.0), Vector3.ONE, Vector3(0.0, float(k) * PI * 0.5, 0.0)))
+	for k: int in 4:
+		var a: float = float(k) * PI * 0.5
+		wheel.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#ffe478", 0.96),
+			Vector3(cos(a) * tr * 0.26, 0.36, sin(a) * tr * 0.26), Vector3.ONE * 0.075))
+
+	# Orbiting Ivory Ball counter-spinning on the outer wheel track
+	var ball_pivot := Node3D.new()
+	ball_pivot.name = "BallPivot"
+	ball_pivot.position = Vector3(0.0, 0.30, 0.0)
+	tbl.add_child(ball_pivot)
+	ball_pivot.add_child(_mi(_mesh_cache.sphere_lo, _glow_mat("#fffdf0", 0.99), Vector3(tr * 0.74, 0.0, 0.0), Vector3.ONE * 0.11))
+
+	var dl := _light("#ffd24a", 3.0, 7.5)
+	dl.position = Vector3(0.0, -0.45, 0.0)
+	tbl.add_child(dl)
+
+	# 2. Pulsing Crimson-Gold Casino Warning Target Ring on the ground/stage
+	var warn := Node3D.new()
+	warn.name = "WarnMark"
+	warn.top_level = true
+	warn.position = (s.base as Vector3) + Vector3(0.0, 0.05, 0.0)
+	root.add_child(warn)
+	var w_out := _mi(_mesh_cache.ring, _glow_mat("#ffd24a", 0.94), Vector3.ZERO, Vector3(tr * 1.08, 0.16, tr * 1.08))
+	w_out.name = "OuterRing"
+	warn.add_child(w_out)
+	var w_in := _mi(_mesh_cache.ring, _glow_mat("#ff2244", 0.92), Vector3(0.0, 0.02, 0.0), Vector3(tr * 0.72, 0.14, tr * 0.72))
+	w_in.name = "InnerRing"
+	warn.add_child(w_in)
+	warn.add_child(_mi(_mesh_cache.chip_cyl, _glow_mat("#ff2848", 0.28, false), Vector3(0.0, -0.01, 0.0), Vector3(tr * 1.02, 0.02, tr * 1.02)))
+	var cross_m := BoxMesh.new()
+	cross_m.size = Vector3(tr * 2.1, 0.024, 0.075)
+	for k: int in 2:
+		warn.add_child(_mi(cross_m, _glow_mat("#ffd24a", 0.85), Vector3(0.0, 0.02, 0.0), Vector3.ONE, Vector3(0.0, float(k) * PI * 0.5, 0.0)))
+	# Faint vertical holographic drop-column guide linking warning ring to hovering table
+	var beam := _mi(_mesh_cache.chip_cyl, _glow_mat("#ff3355", 0.14, true), Vector3(0.0, 5.5, 0.0), Vector3(tr * 0.86, 11.0, tr * 0.86))
+	beam.name = "DropBeam"
+	warn.add_child(beam)
+	var wl := _light("#ff3355", 2.4, 5.6)
+	wl.position = Vector3(0.0, 0.35, 0.0)
+	wl.name = "WarnLight"
+	warn.add_child(wl)
 
 
 func _update_visual(s: Dictionary) -> void:
@@ -2386,6 +2973,207 @@ func _update_visual(s: Dictionary) -> void:
 				s._vfx_next = s.t + 0.028
 				_spawn_trail_wave(s)
 
+		"chips":                                    # RESTLESS GAMBLER's POKER CHIPS: rapid frisbee spin + gold spark trail
+			if (s.vel as Vector3).length_squared() > 0.0001:
+				n.basis = _basis_along(s.vel)
+			n.scale = Vector3.ONE * clampf(age / 0.04, 0.42, 1.0)
+			var spin_c: Node3D = n.get_node_or_null("Spin")
+			if spin_c:
+				spin_c.rotation.y = float(s.t) * 26.0 + float(s.get("chip_idx", 0)) * 1.4
+				spin_c.rotation.z = sin(float(s.t) * 14.0) * 0.18
+			if age >= 0.0 and float(s.t) >= float(s.get("_vfx_next", 0.0)):
+				s._vfx_next = float(s.t) + 0.032
+				_spawn_trail_chips(s)
+
+		"slot":                                     # RESTLESS GAMBLER's SLOT MACHINE: spinning reels + wild flashing beacon
+			var life_tot: float = maxf(0.05, float(s.delay) + float(s.life))
+			var u_slot: float = clampf(float(s.t) / life_tot, 0.0, 1.0)
+			var pop_slot: float = clampf(float(s.t) / 0.08, 0.0, 1.0)
+			var ease_pop: float = 1.0 - pow(1.0 - pop_slot, 3.0)
+			var fade_slot: float = clampf((life_tot - float(s.t)) / 0.10, 0.2, 1.0)
+			n.position = (s.pos as Vector3) + Vector3(0.0, sin(float(s.t) * 7.5) * 0.06, 0.0)
+			n.scale = Vector3.ONE * (0.25 + 0.75 * ease_pop) * fade_slot
+			var cab: Node3D = n.get_node_or_null("Cabinet")
+			if cab:
+				# Lever pulls down briskly on cast then snaps back
+				var lever: Node3D = cab.get_node_or_null("Lever")
+				if lever:
+					var pull: float = sin(clampf(float(s.t) / 0.24, 0.0, 1.0) * PI)
+					lever.rotation.x = -pull * 1.15
+				# 3 reels spin rapidly, locking one by one (staggered casino suspense!)
+				var locks: Array[float] = [0.55, 0.75, 0.92]
+				for r_idx: int in 3:
+					var reel: Node3D = cab.get_node_or_null("Reel%d" % r_idx)
+					if reel:
+						var lock_t: float = locks[r_idx]
+						if u_slot < lock_t:
+							reel.rotation.x = float(s.t) * (24.0 + float(r_idx) * 5.0)
+						else:
+							reel.rotation.x = roundf(lock_t * life_tot * (24.0 + float(r_idx) * 5.0) / (PI * 0.5)) * (PI * 0.5)
+				# Top jackpot beacon flashes wildly
+				var beacon: Node3D = cab.get_node_or_null("Beacon")
+				if beacon:
+					var flash_freq: float = 22.0 + u_slot * 36.0
+					var pulse: float = 0.5 + 0.5 * sin(float(s.t) * flash_freq)
+					var bulb: Node3D = beacon.get_node_or_null("Bulb")
+					if bulb:
+						bulb.scale = Vector3(0.18, 0.22, 0.18) * (0.85 + pulse * 0.55)
+					var flare: Node3D = beacon.get_node_or_null("Flare")
+					if flare:
+						flare.rotation.y = float(s.t) * 14.0
+						flare.scale = Vector3(0.32 + pulse * 0.22, 0.10, 0.32 + pulse * 0.22)
+					var bl: OmniLight3D = beacon.get_node_or_null("BeaconLight")
+					if bl:
+						bl.light_energy = 1.2 + pulse * 3.8
+			var holo_r: Node3D = n.get_node_or_null("HoloRing")
+			if holo_r:
+				holo_r.rotation.y = float(s.t) * 6.0
+			if float(s.t) >= float(s.get("_vfx_next", 0.0)):
+				s._vfx_next = float(s.t) + 0.075
+				var off_s := Vector3(randf_range(-0.65, 0.65), randf_range(-0.4, 0.6), randf_range(-0.4, 0.4))
+				_spawn_puff_fx((s.pos as Vector3) + off_s, Vector3(0.0, randf_range(1.2, 2.4), 0.0),
+					0.30, 0.065, 0.01, Color("#ffd24a") if randf() < 0.6 else Color("#ff3355"), 0.90, true, 0.0, 2.0, 9.0, "diamond")
+
+		"cardsplash":                               # RESTLESS GAMBLER's CARD SPLASH: fountain of 12 spinning playing cards
+			var k_cs: float = clampf(age / maxf(0.01, float(s.life)), 0.0, 1.0)
+			var ease_cs: float = 1.0 - pow(1.0 - k_cs, 2.2)
+			var cards_n: Node3D = n.get_node_or_null("Cards")
+			var card_list: Array = s.get("_cards", [])
+			if cards_n:
+				for k: int in card_list.size():
+					var c_node: Node3D = cards_n.get_node_or_null("C%d" % k)
+					if c_node:
+						var cd: Dictionary = card_list[k]
+						var cdir: Vector3 = cd.dir
+						var crad: float = float(cd.rad)
+						var cup: float = float(cd.up_h)
+						var cspin: Vector3 = cd.spin
+						var arc_y: float = -0.35 + cup * ease_cs - 0.55 * k_cs * k_cs
+						c_node.position = cdir * (0.18 + crad * ease_cs) + Vector3(0.0, arc_y, 0.0)
+						c_node.rotation = cspin * float(s.t) + Vector3(float(cd.phase), float(cd.phase) * 0.7, 0.0)
+						var c_sc: float = clampf(1.0 - maxf(0.0, k_cs - 0.62) / 0.38, 0.08, 1.0)
+						c_node.scale = Vector3.ONE * c_sc
+			var r1: Node3D = n.get_node_or_null("Ring1")
+			if r1:
+				var rs1: float = float(s.r) * (0.35 + ease_cs * 0.85)
+				r1.scale = Vector3(rs1, 0.22 * (1.0 - k_cs * 0.75), rs1)
+				r1.rotation.y = float(s.t) * 10.0
+			var r2: Node3D = n.get_node_or_null("Ring2")
+			if r2:
+				var rs2: float = float(s.r) * (0.28 + ease_cs * 0.72)
+				r2.position.y = 0.05 + ease_cs * 0.85
+				r2.scale = Vector3(rs2, 0.16 * (1.0 - k_cs * 0.75), rs2)
+				r2.rotation.y = -float(s.t) * 13.0
+			var fl_cs: Node3D = n.get_node_or_null("Flash")
+			if fl_cs:
+				var fsc: float = maxf(0.05, 1.0 - k_cs * 0.92)
+				fl_cs.scale = Vector3(float(s.r) * 0.38 * fsc, float(s.r) * 0.65 * (0.6 + ease_cs * 0.7) * fsc, float(s.r) * 0.38 * fsc)
+			var l_cs: OmniLight3D = n.get_node_or_null("Light")
+			if l_cs:
+				l_cs.light_energy = 3.4 * pow(1.0 - k_cs, 1.8)
+
+		"cardboom":                                 # RESTLESS GAMBLER's CARD EXPLOSION: 360° detonation of 16 razor cards
+			var k_cb: float = clampf(age / maxf(0.01, float(s.life)), 0.0, 1.0)
+			var ease_cb: float = 1.0 - pow(1.0 - k_cb, 2.5)
+			var cards_b: Node3D = n.get_node_or_null("Cards")
+			var boom_list: Array = s.get("_cards", [])
+			if cards_b:
+				for k: int in boom_list.size():
+					var c_node: Node3D = cards_b.get_node_or_null("C%d" % k)
+					if c_node:
+						var cd: Dictionary = boom_list[k]
+						var cdir: Vector3 = cd.dir
+						var cdist: float = float(cd.dist)
+						var cspin: Vector3 = cd.spin
+						c_node.position = cdir * (0.22 + cdist * ease_cb)
+						c_node.rotation = cspin * float(s.t)
+						var c_sc: float = clampf(1.0 - maxf(0.0, k_cb - 0.58) / 0.42, 0.08, 1.0)
+						c_node.scale = Vector3.ONE * c_sc
+			var br1: Node3D = n.get_node_or_null("Ring1")
+			if br1:
+				var s1: float = float(s.r) * (0.35 + ease_cb * 0.95)
+				br1.scale = Vector3(s1, 0.28 * (1.0 - k_cb * 0.8), s1)
+				br1.rotation.y = float(s.t) * 14.0
+			var br2: Node3D = n.get_node_or_null("Ring2")
+			if br2:
+				var s2: float = float(s.r) * (0.30 + ease_cb * 0.88)
+				br2.scale = Vector3(s2, 0.24 * (1.0 - k_cb * 0.8), s2)
+				br2.rotation.y = -float(s.t) * 16.0
+			var flash_b: Node3D = n.get_node_or_null("Flash")
+			if flash_b:
+				var fb: float = (0.45 + ease_cb * 0.85) * maxf(0.04, 1.0 - k_cb * 0.96)
+				flash_b.scale = Vector3.ONE * fb
+			var l_cb: OmniLight3D = n.get_node_or_null("Light")
+			if l_cb:
+				l_cb.light_energy = 5.2 * pow(1.0 - k_cb, 2.0)
+
+		"roulette":                                 # RESTLESS GAMBLER's ROULETTE TABLE: spinning overhead -> plummeting crush
+			var tbl: Node3D = n.get_node_or_null("Table")
+			var warn: Node3D = n.get_node_or_null("WarnMark")
+			var falling: bool = age >= 0.0
+			if tbl:
+				var pop_r: float = clampf(float(s.t) / 0.08, 0.25, 1.0)
+				tbl.scale = Vector3.ONE * pop_r
+				var wheel: Node3D = tbl.get_node_or_null("Wheel")
+				if wheel:
+					wheel.rotation.y = float(s.t) * (16.0 if falling else 8.5)
+				var ball_p: Node3D = tbl.get_node_or_null("BallPivot")
+				if ball_p:
+					ball_p.rotation.y = -float(s.t) * (26.0 if falling else 14.0)
+			if warn:
+				var base_p: Vector3 = s.base
+				warn.global_position = base_p + Vector3(0.0, 0.05, 0.0)
+				var h_above: float = (s.pos as Vector3).y - base_p.y
+				warn.visible = h_above > 0.15
+				if warn.visible:
+					var charge: float = clampf(float(s.t) / maxf(0.01, float(s.delay)), 0.0, 1.0)
+					var pulse: float = 1.0 + sin(float(s.t) * (20.0 + charge * 30.0)) * 0.06
+					warn.scale = Vector3(pulse, 1.0, pulse)
+					var w_out: Node3D = warn.get_node_or_null("OuterRing")
+					var w_in: Node3D = warn.get_node_or_null("InnerRing")
+					if w_out:
+						w_out.rotation.y = float(s.t) * (4.0 + charge * 7.0)
+					if w_in:
+						w_in.rotation.y = -float(s.t) * (5.5 + charge * 9.0)
+					var beam: Node3D = warn.get_node_or_null("DropBeam")
+					if beam:
+						var tr: float = maxf(float(s.r), 1.35)
+						beam.position.y = maxf(0.1, h_above * 0.5)
+						beam.scale = Vector3(tr * 0.82, maxf(0.1, h_above), tr * 0.82)
+					var wl: OmniLight3D = warn.get_node_or_null("WarnLight")
+					if wl:
+						wl.light_energy = 1.8 + charge * 2.2 + sin(float(s.t) * 32.0) * 0.6
+			if falling and float(s.t) >= float(s.get("_vfx_next", 0.0)):
+				s._vfx_next = float(s.t) + 0.025
+				var tr2: float = maxf(float(s.r), 1.35)
+				var ang: float = randf() * TAU
+				var sp_p: Vector3 = (s.pos as Vector3) + Vector3(cos(ang) * tr2 * 0.85, 0.25, sin(ang) * tr2 * 0.85)
+				_spawn_spark_fx(sp_p, Vector3(cos(ang) * 1.2, 8.5, sin(ang) * 1.2), 0.16, 0.036, 0.45, 0.06,
+					Color("#ffd24a") if randf() < 0.55 else Color("#18e070"), 0.92, 0.0, 4.0)
+
+		"rr_shot":                                  # RESTLESS GAMBLER's RUSSIAN ROULETTE: blank tracer vs live magnum blast
+			var is_live: bool = bool(s.get("live_round", false))
+			if (s.vel as Vector3).length_squared() > 0.0001:
+				n.basis = _basis_along(s.vel)
+			n.scale = Vector3.ONE * clampf(age / 0.035, 0.48, 1.0)
+			if is_live:
+				var rr_rings: Node3D = n.get_node_or_null("Rings")
+				if rr_rings:
+					rr_rings.rotation.z = float(s.t) * 28.0
+					for k: int in 3:
+						var rk: Node3D = rr_rings.get_node_or_null("R%d" % k)
+						if rk:
+							var phase: float = fmod(float(s.t) * 12.0 + float(k) / 3.0, 1.0)
+							rk.position.z = lerpf(-0.42, 0.88, phase)
+							var sc: float = float(s.r) * (0.72 + sin(phase * PI) * 0.72)
+							rk.scale = Vector3(sc, 0.16, sc)
+				var rr_l: OmniLight3D = n.get_node_or_null("Light")
+				if rr_l:
+					rr_l.light_energy = 3.8 + randf() * 2.2
+			if age >= 0.0 and float(s.t) >= float(s.get("_vfx_next", 0.0)):
+				s._vfx_next = float(s.t) + (0.018 if is_live else 0.030)
+				_spawn_trail_rr(s, is_live)
+
 		_:                                          # FIREBALL & MANA SHOT
 			var is_mana: bool = s.spec.get("aim", "") == "down"
 			if not is_mana and s.vel.length_squared() > 0.0001:
@@ -2435,16 +3223,20 @@ func _spawn_ring_fx(pos: Vector3, b: Basis, s0: float, s1: float, th0: float, th
 		"s0": s0, "s1": s1, "th0": th0, "th1": th1, "alpha": alpha, "spin": spin})
 
 
-func _spawn_chunk_fx(pos: Vector3, vel: Vector3, life: float, s_vec: Vector3, col: Color, alpha: float, grav: float, drag: float) -> void:
+func _spawn_chunk_fx(pos: Vector3, vel: Vector3, life: float, s_vec: Vector3, col: Color, alpha: float, grav: float, drag: float, mesh_key := "chunk", emissive := false) -> void:
 	if not is_inside_tree():
 		return
 	_ensure_mesh_cache()
 	var m := StandardMaterial3D.new()
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.albedo_color = Color(col.r, col.g, col.b, alpha)
-	m.roughness = 0.90
-	m.metallic = 0.06
-	var mi := _mi(_mesh_cache.chunk, m, pos, s_vec, Vector3(randf() * TAU, randf() * TAU, randf() * TAU))
+	m.roughness = 0.35 if emissive else 0.90
+	m.metallic = 0.25 if emissive else 0.06
+	if emissive:
+		m.emission_enabled = true
+		m.emission = col
+		m.emission_energy_multiplier = 0.85
+	var mi := _mi(_mesh_cache[mesh_key], m, pos, s_vec, Vector3(randf() * TAU, randf() * TAU, randf() * TAU))
 	add_child(mi)
 	var spin_v := Vector3(randf_range(-10.0, 10.0), randf_range(-10.0, 10.0), randf_range(-10.0, 10.0))
 	_reg_fx({"kind": "chunk", "node": mi, "mat": m, "age": 0.0, "life": life,
@@ -2595,6 +3387,14 @@ func _spawn_burst_cast_fx(s: Dictionary) -> void:
 			_spawn_spark_fx((s.pos as Vector3) + d * 0.2, d * randf_range(6.5, 13.5), 0.24, 0.038, 0.32, 0.04,
 				Color("#5ce8ff") if i % 2 == 0 else Color("#ffae4a"), 0.95, -7.0, 4.2)
 		return
+	if s.fighter == "gambler":
+		_spawn_ring_fx(s.pos, Basis.IDENTITY, r_b * 0.30, r_b * 1.48, 0.24, 0.04, 0.28, Color("#ffd24a"), 0.96, 8.0)
+		_spawn_ring_fx(s.pos, Basis.IDENTITY, r_b * 0.24, r_b * 1.30, 0.20, 0.03, 0.24, Color("#ff3355"), 0.90, -7.0)
+		for i: int in 12:
+			var d := Vector3(randf_range(-1.0, 1.0), randf_range(0.0, 1.0), randf_range(-1.0, 1.0)).normalized()
+			_spawn_spark_fx((s.pos as Vector3) + d * 0.2, d * randf_range(6.5, 13.0), 0.24, 0.038, 0.32, 0.04,
+				Color("#ffd24a") if i % 2 == 0 else Color("#ff3355"), 0.96, -8.0, 4.2)
+		return
 	var fiery := col_s == "#ffb35a"
 	var c1 := Color("#ff7e24") if fiery else Color(col_s)
 	var c2 := Color("#fff09a") if fiery else Color("#6beeff")
@@ -2636,7 +3436,14 @@ func _spawn_bounce_fx(s: Dictionary) -> void:
 func _spawn_end_fx(s: Dictionary, hit_target: bool) -> void:
 	if not is_inside_tree():
 		return
-	if s.shape == "icicles" or s.shape == "burst" or s.shape == "pillar":
+	if s.shape == "icicles" or s.shape == "burst" or s.shape == "pillar" \
+			or s.shape == "cardsplash" or s.shape == "cardboom" or s.shape == "slot" or s.shape == "roulette":
+		return
+	if s.shape == "chips":
+		_spawn_chips_end_fx(s.pos, hit_target)
+		return
+	if s.shape == "rr_shot":
+		_spawn_rr_end_fx(s.pos, s.vel, bool(s.get("live_round", false)), hit_target)
 		return
 	var col_s: String = s.spec.get("color", "#ffffff")
 	var c1 := Color(col_s)
@@ -2985,6 +3792,192 @@ func _spawn_grab_fx(pos: Vector3, locked: bool) -> void:
 		var d := Vector3(cos(a), randf_range(-0.2, 0.65), sin(a)).normalized()
 		_spawn_spark_fx(pos, d * randf_range(4.0, 8.0), 0.24, 0.04, 0.28, 0.04,
 			Color("#e07bff") if i % 2 == 0 else Color("#7ceeff"), 0.9, -2.0, 4.5)
+
+
+# ---------- RESTLESS GAMBLER transient spell FX ----------
+
+func _spawn_trail_chips(s: Dictionary) -> void:
+	if not is_inside_tree():
+		return
+	var pos: Vector3 = s.pos
+	var vel: Vector3 = s.vel
+	var back: Vector3 = -vel.normalized() if vel.length_squared() > 0.01 else Vector3.BACK
+	var jitter := Vector3(randf_range(-0.10, 0.10), randf_range(-0.10, 0.10), randf_range(-0.10, 0.10))
+	_spawn_spark_fx(pos + jitter, back * 3.2 + jitter * 4.0, 0.16, 0.026, 0.24, 0.04,
+		Color("#ffd24a") if randf() < 0.7 else Color("#fff4d4"), 0.92, -3.0, 4.8)
+
+
+func _spawn_chips_end_fx(pos: Vector3, hit_target: bool) -> void:
+	if not is_inside_tree():
+		return
+	_spawn_ring_fx(pos, Basis.IDENTITY, 0.14, 0.95 if hit_target else 0.62, 0.14, 0.02, 0.20, Color("#ffd24a"), 0.92, 9.0)
+	if hit_target:
+		_spawn_ring_fx(pos, Basis(Vector3.RIGHT, PI * 0.45), 0.12, 0.80, 0.12, 0.02, 0.18, Color("#ff2244"), 0.88, -11.0)
+	var sp_cnt: int = 8 if hit_target else 4
+	for i: int in sp_cnt:
+		var d := Vector3(randf_range(-1.0, 1.0), randf_range(-0.2, 1.0), randf_range(-1.0, 1.0)).normalized()
+		var col := Color("#ffd24a") if i % 3 == 0 else (Color("#ff2a4d") if i % 3 == 1 else Color("#fff8e6"))
+		_spawn_spark_fx(pos, d * randf_range(4.5, 9.5), 0.20 + randf() * 0.10, 0.032, 0.22, 0.04, col, 0.94, -12.0, 4.0)
+	# Clattering mini poker chip fragments
+	var chip_cnt: int = 4 if hit_target else 2
+	for i: int in chip_cnt:
+		var d := Vector3(randf_range(-1.0, 1.0), randf_range(0.3, 1.0), randf_range(-1.0, 1.0)).normalized()
+		_spawn_chunk_fx(pos, d * randf_range(3.2, 6.8), 0.36 + randf() * 0.14,
+			Vector3(0.11, 0.03, 0.11), Color("#d91e3a") if i % 2 == 0 else Color("#ffd24a"), 0.96, -18.0, 1.2, "chip_cyl", true)
+	if hit_target:
+		_spawn_light_fx(pos, Color("#ffd24a"), 2.4, 5.2, 0.14)
+
+
+func _spawn_slot_complete_fx(pos: Vector3) -> void:
+	if not is_inside_tree():
+		return
+	_spawn_ring_fx(pos, Basis.IDENTITY, 0.28, 1.95, 0.22, 0.03, 0.34, Color("#ffd24a"), 0.96, 8.0)
+	_spawn_ring_fx(pos, Basis(Vector3.RIGHT, PI * 0.36), 0.22, 1.65, 0.16, 0.02, 0.30, Color("#ff3355"), 0.88, -10.0)
+	_spawn_puff_fx(pos, Vector3.ZERO, 0.18, 0.32, 1.25, Color("#fff4c4"), 0.90, true, 0.0, 0.0)
+	var cols: Array[Color] = [Color("#ffd24a"), Color("#fff8e0"), Color("#ff3355"), Color("#38f0ff"), Color("#28f07c")]
+	for i: int in 14:
+		var d := Vector3(randf_range(-1.0, 1.0), randf_range(-0.3, 1.1), randf_range(-1.0, 1.0)).normalized()
+		var c: Color = cols[i % cols.size()]
+		_spawn_spark_fx(pos + d * 0.2, d * randf_range(5.5, 11.5), 0.28 + randf() * 0.16, 0.038, 0.30, 0.04, c, 0.96, -6.0, 4.2)
+	_spawn_light_fx(pos, Color("#ffd24a"), 4.2, 8.5, 0.24)
+
+
+func _spawn_cardsplash_cast_fx(s: Dictionary) -> void:
+	if not is_inside_tree():
+		return
+	var pos: Vector3 = s.pos
+	var r_c: float = float(s.r)
+	_spawn_ring_fx(pos + Vector3(0.0, -0.35, 0.0), Basis.IDENTITY, r_c * 0.28, r_c * 1.22, 0.20, 0.03, 0.28, Color("#ffd24a"), 0.94, 9.0)
+	for i: int in 10:
+		var a: float = float(i) * TAU / 10.0
+		var d := Vector3(cos(a) * 0.55, randf_range(0.75, 1.25), sin(a) * 0.55).normalized()
+		_spawn_spark_fx(pos + Vector3(cos(a) * 0.35, -0.2, sin(a) * 0.35), d * randf_range(5.5, 10.5),
+			0.24 + randf() * 0.10, 0.034, 0.28, 0.04, Color("#ffd24a") if i % 2 == 0 else Color("#fff6e0"), 0.94, -8.0, 4.2)
+
+
+func _spawn_cardboom_cast_fx(s: Dictionary) -> void:
+	if not is_inside_tree():
+		return
+	var pos: Vector3 = s.pos
+	var r_c: float = float(s.r)
+	_spawn_ring_fx(pos, Basis.IDENTITY, r_c * 0.25, r_c * 1.38, 0.28, 0.04, 0.32, Color("#ffd24a"), 0.96, 8.0)
+	_spawn_ring_fx(pos, Basis(Vector3.RIGHT, PI * 0.42), r_c * 0.20, r_c * 1.22, 0.24, 0.03, 0.28, Color("#ff2244"), 0.92, -10.0)
+	for i: int in 16:
+		var d := Vector3(randf_range(-1.0, 1.0), randf_range(-0.5, 1.0), randf_range(-1.0, 1.0)).normalized()
+		var col := Color("#ffd24a") if i % 3 == 0 else (Color("#ff2244") if i % 3 == 1 else Color("#fff8e6"))
+		_spawn_spark_fx(pos + d * 0.2, d * randf_range(8.5, 16.5), 0.26 + randf() * 0.14, 0.040, 0.36, 0.05, col, 0.96, -8.0, 3.8)
+
+
+func _spawn_roulette_crash_fx(pos: Vector3, r: float) -> void:
+	if not is_inside_tree():
+		return
+	var at: Vector3 = pos + Vector3(0.0, 0.08, 0.0)
+	var tr: float = maxf(r, 1.35)
+	# Golden, emerald, and crimson shockwave rings + bright impact flash
+	_spawn_ring_fx(at, Basis.IDENTITY, tr * 0.32, tr * 1.95, 0.30, 0.04, 0.38, Color("#ffd24a"), 0.98, 6.0)
+	_spawn_ring_fx(at + Vector3(0.0, 0.12, 0.0), Basis.IDENTITY, tr * 0.25, tr * 1.65, 0.24, 0.03, 0.34, Color("#16e06e"), 0.92, -8.0, "hex_ring")
+	_spawn_ring_fx(at + Vector3(0.0, 0.16, 0.0), Basis(Vector3.RIGHT, 0.35), tr * 0.22, tr * 1.45, 0.20, 0.03, 0.30, Color("#ff2244"), 0.88, 9.0)
+	_spawn_puff_fx(at + Vector3(0.0, 0.2, 0.0), Vector3.ZERO, 0.20, tr * 0.42, tr * 1.35, Color("#fff4cc"), 0.90, true, 0.0, 0.0)
+	# Shattering mahogany wood chunks + flying casino poker chips + flying playing cards
+	var wood_cols: Array[Color] = [Color("#4a1c12"), Color("#6b2a1a"), Color("#e8b848"), Color("#0e8044")]
+	for i: int in 8:
+		var a: float = float(i) * TAU / 8.0 + randf_range(-0.2, 0.2)
+		var out := Vector3(cos(a), 0.0, sin(a))
+		var vel: Vector3 = out * randf_range(4.0, 8.8) + Vector3(0.0, randf_range(4.5, 9.0), 0.0)
+		var sz := Vector3(randf_range(0.16, 0.28), randf_range(0.10, 0.20), randf_range(0.16, 0.28))
+		_spawn_chunk_fx(at + out * (tr * 0.45), vel, 0.52 + randf() * 0.24, sz, wood_cols[i % wood_cols.size()], 0.98, -19.0, 1.0)
+	for i: int in 6:
+		var a: float = float(i) * TAU / 6.0 + randf() * 0.4
+		var out := Vector3(cos(a), 0.0, sin(a))
+		var vel: Vector3 = out * randf_range(4.5, 9.5) + Vector3(0.0, randf_range(5.0, 9.5), 0.0)
+		_spawn_chunk_fx(at + out * (tr * 0.35), vel, 0.54 + randf() * 0.20,
+			Vector3(0.16, 0.04, 0.16), Color("#d91e3a") if i % 2 == 0 else Color("#ffd24a"), 0.98, -17.0, 1.1, "chip_cyl", true)
+	for i: int in 6:
+		var a: float = float(i) * TAU / 6.0 + 0.3
+		var out := Vector3(cos(a), 0.0, sin(a))
+		var vel: Vector3 = out * randf_range(3.5, 8.2) + Vector3(0.0, randf_range(5.5, 10.5), 0.0)
+		_spawn_chunk_fx(at + out * (tr * 0.30), vel, 0.58 + randf() * 0.22,
+			Vector3(1.0, 1.0, 1.0), Color("#fff8ea") if i % 2 == 0 else Color("#ff3355"), 0.96, -12.0, 2.2, "card", true)
+	# Emerald, gold & crimson sparks
+	var sp_cols: Array[Color] = [Color("#18e878"), Color("#ffd24a"), Color("#ff2848"), Color("#fff8e0")]
+	for i: int in 14:
+		var d := Vector3(randf_range(-1.0, 1.0), randf_range(0.15, 1.1), randf_range(-1.0, 1.0)).normalized()
+		_spawn_spark_fx(at + d * 0.3, d * randf_range(7.0, 15.5), 0.28 + randf() * 0.16, 0.042, 0.34, 0.05,
+			sp_cols[i % sp_cols.size()], 0.96, -10.0, 3.8)
+	_spawn_light_fx(at + Vector3(0.0, 0.5, 0.0), Color("#ffd24a"), 5.5, 12.0, 0.30)
+
+
+func _spawn_rr_muzzle_fx(pos: Vector3, look: Vector3, is_live: bool) -> void:
+	if not is_inside_tree():
+		return
+	var fwd: Vector3 = look.normalized() if look.length_squared() > 0.01 else Vector3.FORWARD
+	var b: Basis = _basis_from_normal(fwd)
+	if not is_live:
+		# Blank / CLICK: crisp smoky silver-white powder flash puff + tiny metallic sparks
+		_spawn_ring_fx(pos, b, 0.08, 0.44, 0.08, 0.02, 0.14, Color("#dce4f0"), 0.84, 5.0)
+		for i: int in 4:
+			var spread := Vector3(randf_range(-0.5, 0.5), randf_range(-0.4, 0.6), randf_range(-0.5, 0.5))
+			_spawn_puff_fx(pos + fwd * 0.12, (fwd * 2.2 + spread * 2.8), 0.32 + randf() * 0.12, 0.14, 0.46,
+				Color("#d8e0ea"), 0.52, false, 0.8, 4.2)
+		for i: int in 4:
+			var spread := Vector3(randf_range(-0.6, 0.6), randf_range(-0.6, 0.6), randf_range(-0.6, 0.6))
+			_spawn_spark_fx(pos, (fwd + spread * 0.7).normalized() * randf_range(5.0, 9.5), 0.14, 0.024, 0.20, 0.03,
+				Color("#f0f5ff") if i % 2 == 0 else Color("#b8c8dc"), 0.92, -6.0, 5.5)
+	else:
+		# LIVE ROUND / BANG!: blinding golden-crimson magnum muzzle detonation
+		_spawn_ring_fx(pos, b, 0.16, 1.35, 0.22, 0.03, 0.22, Color("#ffd24a"), 0.98, 12.0)
+		_spawn_ring_fx(pos + fwd * 0.18, b, 0.12, 1.05, 0.16, 0.02, 0.18, Color("#ff2244"), 0.92, -14.0)
+		_spawn_puff_fx(pos, fwd * 1.5, 0.16, 0.28, 0.95, Color("#fff8d6"), 0.96, true, 0.0, 2.0)
+		for i: int in 10:
+			var spread := Vector3(randf_range(-0.7, 0.7), randf_range(-0.7, 0.7), randf_range(-0.7, 0.7))
+			_spawn_spark_fx(pos, (fwd * 1.4 + spread).normalized() * randf_range(9.0, 17.5), 0.20 + randf() * 0.10,
+				0.038, 0.38, 0.05, Color("#ffd24a") if i % 2 == 0 else Color("#ff2848"), 0.98, -4.0, 4.2)
+		_spawn_light_fx(pos, Color("#ffbe38"), 5.5, 10.5, 0.20)
+
+
+func _spawn_trail_rr(s: Dictionary, is_live: bool) -> void:
+	if not is_inside_tree():
+		return
+	var pos: Vector3 = s.pos
+	var vel: Vector3 = s.vel
+	var back: Vector3 = -vel.normalized() if vel.length_squared() > 0.01 else Vector3.BACK
+	var jitter := Vector3(randf_range(-0.14, 0.14), randf_range(-0.14, 0.14), randf_range(-0.14, 0.14))
+	if not is_live:
+		_spawn_puff_fx(pos + jitter * 0.5, back * 1.4 + Vector3(0.0, 0.4, 0.0), 0.22, 0.09, 0.28, Color("#d4dce6"), 0.38, false, 0.5, 4.0)
+	else:
+		_spawn_spark_fx(pos + jitter, back * 4.5 + jitter * 5.0, 0.18, 0.036, 0.42, 0.05,
+			Color("#ffd24a") if randf() < 0.6 else Color("#ff2848"), 0.96, 0.0, 4.2)
+		if randf() < 0.55:
+			_spawn_ring_fx(pos, _basis_from_normal(vel), 0.18, 0.78, 0.10, 0.02, 0.14, Color("#ffd24a"), 0.84, 12.0)
+
+
+func _spawn_rr_end_fx(pos: Vector3, vel: Vector3, is_live: bool, hit_target: bool) -> void:
+	if not is_inside_tree():
+		return
+	var norm: Vector3 = vel if vel.length_squared() > 0.01 else Vector3.UP
+	var b: Basis = _basis_from_normal(norm)
+	if not is_live:
+		_spawn_ring_fx(pos, b, 0.10, 0.56 if hit_target else 0.38, 0.09, 0.02, 0.16, Color("#dce4f0"), 0.86, 6.0)
+		_spawn_puff_fx(pos, Vector3(0.0, 0.6, 0.0), 0.28, 0.16, 0.48, Color("#d4dce6"), 0.48, false, 0.6, 3.8)
+		var cnt: int = 6 if hit_target else 3
+		for i: int in cnt:
+			var d := Vector3(randf_range(-1.0, 1.0), randf_range(-0.4, 1.0), randf_range(-1.0, 1.0)).normalized()
+			_spawn_spark_fx(pos, d * randf_range(4.5, 9.0), 0.16, 0.028, 0.22, 0.03,
+				Color("#ffffff") if i % 2 == 0 else Color("#bcc8d8"), 0.94, -10.0, 4.5)
+	else:
+		# Explosive golden-crimson starburst!
+		var sc: float = 1.35 if hit_target else 0.95
+		_spawn_ring_fx(pos, b, 0.24, 2.35 * sc, 0.28, 0.04, 0.32, Color("#ffd24a"), 0.98, 10.0)
+		_spawn_ring_fx(pos, Basis.IDENTITY, 0.22, 2.05 * sc, 0.24, 0.03, 0.30, Color("#ff2244"), 0.94, -12.0)
+		_spawn_ring_fx(pos, Basis(Vector3.RIGHT, PI * 0.45), 0.18, 1.75 * sc, 0.20, 0.03, 0.26, Color("#fff4c4"), 0.90, 14.0)
+		_spawn_puff_fx(pos, Vector3.ZERO, 0.20, 0.45, 1.85 * sc, Color("#fff8d6"), 0.96, true, 0.0, 0.0)
+		var sp_cnt: int = 18 if hit_target else 10
+		var cols: Array[Color] = [Color("#ffd24a"), Color("#ff2244"), Color("#ffffff"), Color("#ff8c24")]
+		for i: int in sp_cnt:
+			var d := Vector3(randf_range(-1.0, 1.0), randf_range(-0.7, 1.0), randf_range(-1.0, 1.0)).normalized()
+			_spawn_spark_fx(pos + d * 0.2, d * randf_range(9.0, 19.5), 0.28 + randf() * 0.16, 0.044, 0.44, 0.05,
+				cols[i % cols.size()], 0.98, -8.0, 3.6)
+		_spawn_light_fx(pos, Color("#ffae28"), 6.2, 13.5, 0.28)
 
 
 func _basis_along(dir: Vector3) -> Basis:

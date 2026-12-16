@@ -27,11 +27,14 @@ var _head: Node3D
 var _leg_l: Node3D
 var _leg_r: Node3D
 var _arm_l: Node3D
+var _left_pivot: Node3D           # RESTLESS GAMBLER: left-hand 3-card fist attack pivot
 var _hat: Node3D
 var _wiz_dagger: Node3D
 var _wiz_tome: Node3D
 var _orbs: Node3D                 # THE BENDER: four element orbs circling his head
 var _curl: MeshInstance3D         # CUBE GUY's CUBE DROP: curled into one block (null for everyone else)
+var _buff_aura: Node3D            # RESTLESS GAMBLER: live slot-machine buff halo ring
+var _buff_aura_mat: StandardMaterial3D
 
 # procedural animation state
 var _anim_t := 0.0
@@ -124,12 +127,15 @@ func _rebuild() -> void:
 	for c in get_children():
 		c.free()
 	_flash_mats.clear()
+	_left_pivot = null
 	_hat = null
 	_wiz_dagger = null
 	_wiz_tome = null
 	_left_glow = null
 	_orbs = null
 	_curl = null
+	_buff_aura = null
+	_buff_aura_mat = null
 	_fighter = player.fighter
 	var wizard := _fighter == "wizard"
 
@@ -142,6 +148,7 @@ func _rebuild() -> void:
 		"spiderguy": _build_spiderguy()
 		"captain": _build_captain()
 		"cube": _build_cube()
+		"gambler": _build_gambler()
 		_: _build_hammer()
 
 	_label = Label3D.new()                           # bold floating damage % badge
@@ -151,7 +158,8 @@ func _rebuild() -> void:
 	_label.pixel_size = 0.0062
 	_label.outline_size = 18
 	_label.outline_modulate = Color(0.03, 0.04, 0.08, 0.85)
-	_label.position = Vector3(0, 3.22 if wizard else (2.95 if _fighter == "bender" else 2.68), 0)
+	var label_y := 3.22 if wizard else (2.95 if _fighter == "bender" else (2.82 if _fighter == "gambler" else 2.68))
+	_label.position = Vector3(0, label_y, 0)
 	_label.layers = layer_bits
 	add_child(_label)
 	_apply_layers_recursive(self)
@@ -708,6 +716,191 @@ func _build_cube() -> void:
 	add_child(_curl)
 
 
+## RESTLESS GAMBLER: noir tailored tuxedo with crimson satin shawl lapels, gilded crimson waistcoat,
+## flared tuxedo coat tails, tilted noir fedora with glowing gold ribbon & tucked Ace card, glowing golden
+## eyes in shadow, left fist with 3 fanned playing cards, right hand pinching a ruby 6-sided casino die,
+## and a live spinning Slot Machine Buff Aura ring.
+func _build_gambler() -> void:
+	var tux := _mat("#181922", 0.72, 0.08, true)
+	var tux_dark := _mat("#101118", 0.84, 0.04, true)
+	var crimson := _mat("#e63950", 0.36, 0.14, true)
+	var crimson_deep := _mat("#9e182e", 0.46, 0.12, true)
+	var shirt := _mat("#f5f0e1", 0.78, 0.0, true)
+	var gold := _mat("#f2c14e", 0.22, 0.92, true)
+	var gold_band := _emissive("#f2c14e", "#e5a620", 1.15, 0.22, 0.65)
+	var shoe := _mat("#121218", 0.20, 0.36, true)
+	var skin := _mat("#dfb28e", 0.72, 0.0, true)
+	var skin_shade := _mat("#c69570", 0.78, 0.0, true)
+	var face_void := _mat("#0d0c14", 0.94, 0.0, false)
+	var eye_gold := _emissive("#ffe278", "#f2b830", 2.6, 0.12, 0.0)
+	var card_ivory := _mat("#f7f2e4", 0.46, 0.04, false)
+	var card_ink := _mat("#14141c", 0.54, 0.06, false)
+	var card_red := _mat("#e63950", 0.36, 0.08, false)
+	var ruby_die := _mat("#c91d36", 0.14, 0.20, false)
+	var pip_ivory := _emissive("#fff8e8", "#ffe4b5", 0.55, 0.30, 0.05)
+	var rot_fwd := Vector3(-PI / 2.0, 0.0, 0.0)
+	_body_mat = tux
+	_skeleton(0.14, 0.42, 0.50)
+	_arm_l.position = Vector3(-0.42, 0.50, -0.06)
+	_left_pivot = _arm_l
+
+	# Tailored waist, crimson satin cummerbund, gold buckle & flared tuxedo coat tails
+	_mesh(_pelvis, _box(0.40, 0.18, 0.28), tux, Vector3(0.0, 0.01, 0.0))
+	_mesh(_pelvis, _box(0.42, 0.08, 0.30), crimson, Vector3(0.0, 0.07, 0.0))
+	_mesh(_pelvis, _box(0.11, 0.08, 0.05), gold, Vector3(0.0, 0.07, -0.155))
+	for sx: float in [-1.0, 1.0]:
+		# Flared noir tuxedo coat tails behind (+Z) with crimson satin inner lining & gold hem
+		_mesh(_pelvis, _box(0.19, 0.58, 0.042), tux,
+			Vector3(sx * 0.12, -0.25, 0.19), Vector3(0.24, sx * 0.10, sx * 0.08))
+		_mesh(_pelvis, _box(0.16, 0.52, 0.022), crimson_deep,
+			Vector3(sx * 0.12, -0.24, 0.168), Vector3(0.24, sx * 0.10, sx * 0.08))
+		_mesh(_pelvis, _box(0.195, 0.032, 0.046), gold,
+			Vector3(sx * 0.14, -0.52, 0.255), Vector3(0.24, sx * 0.10, sx * 0.08))
+
+	# Articulated tailored black trousers with crimson satin side-stripes & polished dress shoes
+	for leg: Node3D in [_leg_l, _leg_r]:
+		var side := signf(leg.position.x)
+		_mesh(leg, _cyl(0.105, 0.088, 0.40, 8), tux, Vector3(0.0, -0.20, 0.0))
+		_mesh(leg, _cyl(0.088, 0.078, 0.34, 8), tux, Vector3(0.0, -0.55, 0.0))
+		_mesh(leg, _box(0.018, 0.66, 0.026), crimson, Vector3(side * 0.092, -0.37, 0.0))
+		_mesh(leg, _box(0.14, 0.10, 0.28), shoe, Vector3(0.0, -0.74, -0.05))
+		_mesh(leg, _box(0.145, 0.026, 0.10), gold, Vector3(0.0, -0.70, -0.13))
+
+	# Tailored noir tuxedo jacket, crimson satin shawl lapels, gilded waistcoat, white shirt collar & crimson necktie
+	_mesh(_torso, _box(0.54, 0.60, 0.32), tux, Vector3(0.0, 0.34, 0.0))
+	_mesh(_torso, _box(0.44, 0.16, 0.28), tux_dark, Vector3(0.0, 0.06, 0.0))
+	# Gilded crimson waistcoat V-front + 4 gold buttons + pocket-watch chain
+	_mesh(_torso, _box(0.25, 0.44, 0.05), crimson_deep, Vector3(0.0, 0.29, -0.155))
+	_mesh(_torso, _box(0.21, 0.38, 0.055), crimson, Vector3(0.0, 0.28, -0.158))
+	for i in 4:
+		_mesh(_torso, _sphere(0.018, 6, 4), gold, Vector3(0.0, 0.15 + float(i) * 0.08, -0.192))
+	_mesh(_torso, _box(0.14, 0.018, 0.022), gold, Vector3(0.08, 0.17, -0.186), Vector3(0.0, 0.0, 0.35))
+	# Crisp white dress shirt plastron, upturned collar & crimson satin necktie with gold clip
+	_mesh(_torso, _box(0.16, 0.25, 0.058), shirt, Vector3(0.0, 0.51, -0.152))
+	_mesh(_torso, _cyl(0.135, 0.15, 0.10, 8), shirt, Vector3(0.0, 0.66, 0.0))
+	_mesh(_torso, _box(0.065, 0.065, 0.055), crimson, Vector3(0.0, 0.59, -0.176))
+	_mesh(_torso, _box(0.048, 0.26, 0.032), crimson, Vector3(0.0, 0.44, -0.184))
+	_mesh(_torso, _box(0.056, 0.016, 0.038), gold, Vector3(0.0, 0.46, -0.188))
+	# Sweeping crimson satin shawl lapels with fine gold outer piping & crisp breast pocket square
+	for sx: float in [-1.0, 1.0]:
+		_mesh(_torso, _box(0.09, 0.44, 0.05), crimson,
+			Vector3(sx * 0.135, 0.43, -0.162), Vector3(0.0, 0.0, sx * 0.24))
+		_mesh(_torso, _box(0.018, 0.44, 0.054), gold,
+			Vector3(sx * 0.182, 0.42, -0.162), Vector3(0.0, 0.0, sx * 0.24))
+		# Tailored structured tuxedo shoulders with crimson/gold shoulder accent
+		_mesh(_torso, _box(0.16, 0.12, 0.34), tux, Vector3(sx * 0.32, 0.58, 0.0), Vector3(0.0, 0.0, -sx * 0.14))
+		_mesh(_torso, _box(0.165, 0.024, 0.345), gold, Vector3(sx * 0.32, 0.635, 0.0), Vector3(0.0, 0.0, -sx * 0.14))
+	_mesh(_torso, _box(0.068, 0.042, 0.024), shirt, Vector3(0.17, 0.45, -0.172), Vector3(0.0, 0.0, -0.18))
+	_mesh(_torso, _box(0.070, 0.014, 0.026), crimson, Vector3(0.17, 0.435, -0.174), Vector3(0.0, 0.0, -0.18))
+
+	# Shadowed noir head beneath fedora brim with glowing golden gambler eyes
+	_mesh(_head, _cyl(0.095, 0.11, 0.12, 8), skin_shade, Vector3(0.0, 0.05, 0.0))
+	_mesh(_head, _sphere(0.23, 10, 6), face_void, Vector3(0.0, 0.24, 0.0))
+	_mesh(_head, _box(0.18, 0.075, 0.12), skin, Vector3(0.0, 0.11, -0.155))
+	for sx: float in [-1.0, 1.0]:
+		_mesh(_head, _box(0.074, 0.030, 0.036), eye_gold,
+			Vector3(sx * 0.088, 0.24, -0.222), Vector3(0.0, 0.0, -sx * 0.14))
+
+	# Iconic tilted wide-brimmed noir Gambler Fedora with glowing gold ribbon & tucked ivory Ace card
+	_hat = Node3D.new()
+	_hat.position = Vector3(0.0, 0.37, 0.0)
+	_hat.rotation = Vector3(0.12, 0.0, -0.14)
+	_head.add_child(_hat)
+	_mesh(_hat, _cyl(0.45, 0.47, 0.034, 14), tux, Vector3(0.0, 0.0, 0.0))
+	_mesh(_hat, _torus(0.445, 0.472, 16, 6), crimson, Vector3(0.0, 0.004, 0.0))
+	_mesh(_hat, _cyl(0.252, 0.262, 0.068, 12), gold_band, Vector3(0.0, 0.052, 0.0))
+	_mesh(_hat, _cyl(0.205, 0.250, 0.25, 12), tux, Vector3(0.0, 0.175, 0.0))
+	_mesh(_hat, _box(0.08, 0.055, 0.34), tux_dark, Vector3(0.0, 0.29, 0.0))
+	# Tucked ivory Ace playing card sticking jauntily out of the hatband
+	var hat_card := Node3D.new()
+	hat_card.position = Vector3(-0.245, 0.135, -0.09)
+	hat_card.rotation = Vector3(0.10, 0.35, 0.34)
+	_hat.add_child(hat_card)
+	_mesh(hat_card, _box(0.105, 0.155, 0.014), card_ivory, Vector3.ZERO)
+	_mesh(hat_card, _box(0.112, 0.162, 0.008), gold, Vector3.ZERO)
+	_mesh(hat_card, _box(0.036, 0.036, 0.018), card_red, Vector3.ZERO, Vector3(0.0, 0.0, PI / 4.0))
+
+	# Left arm (`_left_pivot`): tuxedo sleeve, ivory French cuff, gold cufflink & fist with 3 fanned playing cards
+	_mesh(_left_pivot, _cyl(0.076, 0.092, 0.34, 10), tux, Vector3(0.0, 0.0, -0.14), rot_fwd)
+	_mesh(_left_pivot, _box(0.018, 0.016, 0.30), crimson, Vector3(-0.072, 0.028, -0.14))
+	_mesh(_left_pivot, _cyl(0.078, 0.078, 0.052, 10), shirt, Vector3(0.0, 0.0, -0.31), rot_fwd)
+	_mesh(_left_pivot, _box(0.022, 0.026, 0.026), gold, Vector3(-0.082, 0.0, -0.32))
+	_mesh(_left_pivot, _box(0.13, 0.12, 0.13), skin, Vector3(0.0, 0.0, -0.39))
+	_left_glow = _weapon_glow("#f2c14e", 2.5)
+	# 3 fanned ivory playing cards emerging cleanly between his fingers
+	var fan_xs: Array[float] = [0.034, 0.0, -0.034]
+	var fan_zs: Array[float] = [-0.36, 0.0, 0.36]
+	for i in 3:
+		var cnode := Node3D.new()
+		cnode.position = Vector3(fan_xs[i], 0.03, -0.455)
+		cnode.rotation = Vector3(-0.22, 0.0, fan_zs[i])
+		_left_pivot.add_child(cnode)
+		_mesh(cnode, _box(0.115, 0.175, 0.013), card_ivory, Vector3(0.0, 0.075, -0.03))
+		_mesh(cnode, _box(0.125, 0.185, 0.008), _left_glow, Vector3(0.0, 0.075, -0.03))
+		var smat: Material = card_ink if i == 1 else card_red
+		_mesh(cnode, _box(0.038, 0.038, 0.018), smat, Vector3(0.0, 0.078, -0.03), Vector3(0.0, 0.0, PI / 4.0))
+
+	# Right arm (`_pivot`): tuxedo sleeve, ivory French cuff, gold cufflink & V-pinch holding a ruby 6-sided casino die
+	_mesh(_pivot, _cyl(0.076, 0.092, 0.34, 10), tux, Vector3(0.0, 0.0, -0.14), rot_fwd)
+	_mesh(_pivot, _box(0.018, 0.016, 0.30), crimson, Vector3(0.072, 0.028, -0.14))
+	_mesh(_pivot, _cyl(0.078, 0.078, 0.052, 10), shirt, Vector3(0.0, 0.0, -0.31), rot_fwd)
+	_mesh(_pivot, _box(0.022, 0.026, 0.026), gold, Vector3(0.082, 0.0, -0.32))
+	_mesh(_pivot, _box(0.115, 0.085, 0.11), skin, Vector3(0.0, -0.005, -0.38))
+	# Two extended V-pinch fingers framing the casino die
+	_mesh(_pivot, _box(0.028, 0.028, 0.115), skin, Vector3(-0.044, 0.015, -0.47), Vector3(0.14, 0.14, 0.0))
+	_mesh(_pivot, _box(0.028, 0.028, 0.115), skin, Vector3(0.044, 0.015, -0.47), Vector3(0.14, -0.14, 0.0))
+	_glow = _weapon_glow("#ff4d66", 2.6)
+	# Glowing ruby-red 6-sided casino die with gold trim & ivory pips on all 6 faces
+	var die := Node3D.new()
+	die.position = Vector3(0.0, 0.032, -0.52)
+	die.rotation = Vector3(0.44, 0.58, 0.28)
+	_pivot.add_child(die)
+	var dsz := 0.132
+	var dh := dsz * 0.5
+	_mesh(die, _box(dsz, dsz, dsz), ruby_die, Vector3.ZERO)
+	var de_len := dsz * 0.80
+	var de_t := dsz * 0.09
+	var de_off := dh * 0.94
+	for a: float in [-1.0, 1.0]:
+		for b_sign: float in [-1.0, 1.0]:
+			_mesh(die, _box(de_len, de_t, de_t), _glow, Vector3(0.0, a * de_off, b_sign * de_off))
+			_mesh(die, _box(de_t, de_len, de_t), _glow, Vector3(a * de_off, 0.0, b_sign * de_off))
+			_mesh(die, _box(de_t, de_t, de_len), _glow, Vector3(a * de_off, b_sign * de_off, 0.0))
+			for c_sign: float in [-1.0, 1.0]:
+				_mesh(die, _box(dsz * 0.17, dsz * 0.17, dsz * 0.17), gold,
+					Vector3(a * de_off, b_sign * de_off, c_sign * de_off))
+	var dstep := dsz * 0.26
+	var dpr := dsz * 0.095
+	var dph := 0.012
+	var dfd := dh + 0.004
+	var drx := Vector3(0.0, 0.0, PI / 2.0)
+	var drz := Vector3(PI / 2.0, 0.0, 0.0)
+	for p: Vector2 in [Vector2(-1, -1), Vector2(-1, 0), Vector2(-1, 1), Vector2(1, -1), Vector2(1, 0), Vector2(1, 1)]:
+		_mesh(die, _cyl(dpr, dpr, dph, 6), pip_ivory, Vector3(p.x * dstep, dfd, p.y * dstep))
+	_mesh(die, _cyl(dpr * 1.25, dpr * 1.25, dph, 6), pip_ivory, Vector3(0.0, -dfd, 0.0))
+	for p: Vector2 in [Vector2(-1, -1), Vector2(-1, 1), Vector2(0, 0), Vector2(1, -1), Vector2(1, 1)]:
+		_mesh(die, _cyl(dpr, dpr, dph, 6), pip_ivory, Vector3(p.x * dstep, p.y * dstep, dfd), drz)
+	for p: Vector2 in [Vector2(-1, -1), Vector2(1, 1)]:
+		_mesh(die, _cyl(dpr, dpr, dph, 6), pip_ivory, Vector3(p.x * dstep, p.y * dstep, -dfd), drz)
+	for p: Vector2 in [Vector2(-1, -1), Vector2(-1, 1), Vector2(1, -1), Vector2(1, 1)]:
+		_mesh(die, _cyl(dpr, dpr, dph, 6), pip_ivory, Vector3(dfd, p.x * dstep, p.y * dstep), drx)
+	for p: Vector2 in [Vector2(-1, -1), Vector2(0, 0), Vector2(1, 1)]:
+		_mesh(die, _cyl(dpr, dpr, dph, 6), pip_ivory, Vector3(-dfd, p.x * dstep, p.y * dstep), drx)
+
+	# Live Slot Machine Buff Aura: glowing torus halo around feet/torso (lit & spun when gamble_buff_t > 0)
+	_buff_aura = Node3D.new()
+	_buff_aura.position = Vector3(0.0, 0.12, 0.0)
+	_buff_aura.visible = false
+	_body_root.add_child(_buff_aura)
+	_buff_aura_mat = _emissive("#f2c14e", "#f2c14e", 2.0, 0.18, 0.35)
+	_mesh(_buff_aura, _torus(0.55, 0.60, 20, 8), _buff_aura_mat, Vector3.ZERO)
+	_mesh(_buff_aura, _torus(0.46, 0.49, 18, 6), _buff_aura_mat, Vector3(0.0, 0.90, 0.0), Vector3(0.26, 0.0, -0.20))
+	for k in 4:
+		var ang := float(k) * TAU / 4.0
+		_mesh(_buff_aura, _box(0.075, 0.075, 0.075), _buff_aura_mat,
+			Vector3(cos(ang) * 0.57, 0.08, sin(ang) * 0.57), Vector3(PI / 4.0, ang, PI / 4.0))
+
+
 func flash(special: bool) -> void:
 	_flash_max = 0.35 if special else 0.18
 	_flash = _flash_max
@@ -758,6 +951,25 @@ func _process(dt: float) -> void:
 	if _orbs:                                        # THE BENDER: the element orbs keep circling
 		_orbs.rotation.y += dt * 1.6
 		_orbs.position.y = 0.66 + sin(_anim_t * 2.0) * 0.03
+	if _buff_aura and _buff_aura_mat:                # RESTLESS GAMBLER: live slot-machine buff aura halo
+		_buff_aura.visible = b.gamble_buff_t > 0.0
+		if b.gamble_buff_t > 0.0:
+			var btype := b.gamble_buff
+			var ac := Color("#f2c14e")
+			if btype == "speed":
+				ac = Color("#58f0e8")
+			elif btype == "strength":
+				ac = Color("#ff3b4f")
+			elif btype == "jump":
+				ac = Color("#3ee68a")
+			elif btype == "jackpot":
+				ac = Color("#ffe066")
+			var pulse := 1.75 + sin(_anim_t * 10.0) * 0.50
+			_buff_aura_mat.albedo_color = ac
+			_buff_aura_mat.emission = ac
+			_buff_aura_mat.emission_energy_multiplier = pulse * (1.35 if btype == "jackpot" else 1.0)
+			_buff_aura.rotation.y += dt * (4.2 if btype == "jackpot" else 2.6)
+			_buff_aura.position.y = 0.12 + sin(_anim_t * 5.0) * 0.03
 
 	# Hit-flash smooth fade across all flashable materials
 	if _flash > 0.0:
@@ -801,9 +1013,11 @@ func _process(dt: float) -> void:
 		_torso.rotation.z = 0.0
 
 	_head.rotation.x = -_torso.rotation.x * 0.5 + sin(_anim_t * 2.2) * 0.03
+	var gambler := _fighter == "gambler"
 	if _hat:
 		var float_flutter := sin(_anim_t * 9.0) * 0.08 if b.floating else 0.0
-		_hat.rotation.z = -0.10 + float_flutter - _torso.rotation.z * 0.8
+		var base_hat_z := -0.14 if gambler else -0.10
+		_hat.rotation.z = base_hat_z + float_flutter - _torso.rotation.z * 0.8
 
 	# Floating damage % badge
 	_label.text = "%d%%" % roundi(b.damage)
@@ -812,17 +1026,28 @@ func _process(dt: float) -> void:
 	if _fighter == "captain":                        # the BARRIER's points next to his % while it has charge
 		_label.text = "%d%%%s" % [roundi(b.damage), ("  ◈%d" % roundi(b.barrier)) if b.barrier > 0.0 else ""]
 
-	# Weapon swing poses: hammer uses right hand; wizard uses left hand for normals & right hand wand for specials
+	# Weapon swing poses: hammer uses right hand; wizard uses left hand for normals & right hand wand for specials;
+	# gambler uses dual hands: normal right hook & specials swing right die hand, left/up/neutral/down normals swing left 3-card fist.
 	var sw: Dictionary = player.swing
 	var wizard := _fighter == "wizard"
-	var use_left: bool = wizard and sw.phase != "idle" and not Combat.is_special(sw.kind) and sw.kind != "throw"
-	var rest := {"x": -0.5, "y": 0.0, "z": 0.0, "push": 0.0}
+	var use_left: bool = false
+	if wizard:
+		use_left = sw.phase != "idle" and not Combat.is_special(sw.kind) and sw.kind != "throw"
+	elif gambler:
+		use_left = sw.phase != "idle" and not Combat.is_special(sw.kind) and sw.dir != "right"
+	var rest := Fighters.GAM_DIE_REST if gambler else {"x": -0.5, "y": 0.0, "z": 0.0, "push": 0.0}
 	var right_pose := rest
-	var left_pose := {"x": -0.25, "y": 0.12, "z": 0.0, "push": 0.0}
+	var left_pose := Fighters.GAM_REST if gambler else {"x": -0.25, "y": 0.12, "z": 0.0, "push": 0.0}
 
 	if sw.phase != "idle":
 		var A: Dictionary = Combat.timing(player.fighter, sw.kind, sw.dir) if sw.kind != "throw" else {"windup": 0.1, "active": 0.1, "recover": 0.2}
-		var pose_table: Dictionary = Fighters.WIZ_POSES if use_left else (Fighters.WAND_POSES if wizard else Combat.POSES)
+		var pose_table: Dictionary = Combat.POSES
+		if gambler:
+			pose_table = Fighters.GAM_POSES if use_left else Fighters.GAM_DIE_POSES
+		elif use_left:
+			pose_table = Fighters.WIZ_POSES
+		elif wizard:
+			pose_table = Fighters.WAND_POSES
 		var w: Dictionary = pose_table[sw.dir][0]
 		var e: Dictionary = pose_table[sw.dir][1]
 		var base_r := left_pose if use_left else rest
@@ -858,6 +1083,13 @@ func _process(dt: float) -> void:
 		else:
 			_arm_l.rotation = Vector3(-0.22 - stride_s * 0.45 * run_amt, 0.14, 0.0)
 			_arm_l.position.z = -0.05
+	elif gambler and _left_pivot:
+		if use_left:
+			_left_pivot.rotation = Vector3(left_pose.x, left_pose.y, left_pose.z)
+			_left_pivot.position.z = -0.06 - left_pose.push
+		else:
+			_left_pivot.rotation = Vector3(-0.22 - stride_s * 0.45 * run_amt + breath * 1.2, 0.14, 0.0)
+			_left_pivot.position.z = -0.06
 	else:
 		_arm_l.rotation = Vector3(-stride_s * 0.65 * run_amt + breath * 1.4, 0.0, 0.08 + run_amt * 0.08)
 		_arm_l.position.z = 0.0
@@ -871,10 +1103,13 @@ func _process(dt: float) -> void:
 		hot = Color("#7fd4ff") if Combat.is_special(sw.kind) else Color(Fighters.CAP_VISOR)
 	elif _fighter == "cube":
 		hot = Color("#ffd27a")
-	if wizard and use_left:
+	elif gambler:
+		hot = Color("#ff4d66") if Combat.is_special(sw.kind) else Color("#f2c14e")
+	if (wizard or gambler) and use_left:
 		_glow.emission = Color.BLACK
 		if _left_glow:
-			_left_glow.emission = Color("#5ab8ff") if is_glowing else Color.BLACK
+			var left_hot := Color("#f2c14e") if gambler else Color("#5ab8ff")
+			_left_glow.emission = left_hot if is_glowing else Color.BLACK
 	else:
 		_glow.emission = hot if is_glowing else Color.BLACK
 		if _left_glow:

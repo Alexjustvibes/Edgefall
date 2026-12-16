@@ -53,6 +53,8 @@ static func attacks(fighter: String) -> Dictionary:
 		return Fighters.CAP_ATTACKS
 	if fighter == "cube":
 		return Fighters.CUBE_ATTACKS
+	if fighter == "gambler":
+		return Fighters.GAM_ATTACKS
 	return Fighters.WIZ_ATTACKS if fighter == "wizard" else ATTACKS
 
 
@@ -65,6 +67,8 @@ static func move(fighter: String, kind: String, dir: String) -> Dictionary:
 		return Fighters.CAP_MOVES[kind][dir]
 	if fighter == "cube":
 		return Fighters.CUBE_MOVES[kind][dir]
+	if fighter == "gambler":
+		return Fighters.GAM_MOVES[kind][dir]
 	return (Fighters.WIZ_MOVES if fighter == "wizard" else MOVES)[kind][dir]
 
 
@@ -165,14 +169,15 @@ static func knock_dir(kind: String, dir: String, target: Body, yaw: float, fight
 
 ## Land a hit: add damage, launch, stun. Returns the launch speed.
 ## `bonus` = extra % (the Bender's slung stones), or the charge 0-1 of a MASTER CAPTAIN GUY's ARC PISTOL bolt.
-static func apply_hit(target: Body, kind: String, dir: String, yaw: float, fighter := "hammer", bonus := 0.0) -> float:
+## `dmg_mult` = damage and knockback multiplier (RESTLESS GAMBLER's STRENGTH / JACKPOT buff; 1.0 for everyone else).
+static func apply_hit(target: Body, kind: String, dir: String, yaw: float, fighter := "hammer", bonus := 0.0, dmg_mult := 1.0) -> float:
 	if target.armored:                                 # MASTER CAPTAIN GUY is the one hit: armor + BARRIER (Kit)
-		return Kit.armored_hit(target, kind, dir, yaw, fighter, bonus)
-	return hit_core(target, kind, dir, yaw, fighter, bonus)
+		return Kit.armored_hit(target, kind, dir, yaw, fighter, bonus, dmg_mult)
+	return hit_core(target, kind, dir, yaw, fighter, bonus, dmg_mult)
 
 
 ## The hit itself (everyone's rules). apply_hit wraps it for an armored target.
-static func hit_core(target: Body, kind: String, dir: String, yaw: float, fighter := "hammer", bonus := 0.0) -> float:
+static func hit_core(target: Body, kind: String, dir: String, yaw: float, fighter := "hammer", bonus := 0.0, dmg_mult := 1.0) -> float:
 	var m: Dictionary = move(fighter, kind, dir)
 	if m.has("charge"):                                # MASTER CAPTAIN GUY's ARC PISTOL: scales with its charge
 		return Kit.charged_hit(target, m, kind, dir, yaw, fighter, bonus)
@@ -180,8 +185,11 @@ static func hit_core(target: Body, kind: String, dir: String, yaw: float, fighte
 		return Kit.elem_hit(target, m, kind, dir, yaw, fighter, bonus)
 	if m.has("silk"):                                  # SPIDER-GUY's moves: webs, roots (Kit)
 		return Kit.silk_hit(target, m, kind, dir, yaw, fighter)
-	target.damage = minf(999.0, target.damage + m.dmg)
-	var speed: float = m.base + m.growth * target.damage
+	var dealt: float = float(m.dmg) * dmg_mult
+	target.damage = minf(999.0, target.damage + dealt)
+	if dmg_mult != 1.0:
+		Kit.last_dealt = dealt
+	var speed: float = (m.base + m.growth * target.damage) * dmg_mult
 	if target.iced_t > 0.0 or target.brace_t > 0.0 or target.light:   # ice patch, STONESKIN, or a light SPIDER-GUY
 		speed *= Kit.kb_scale(target)
 	target.root_t = 0.0                                # any hit breaks a root

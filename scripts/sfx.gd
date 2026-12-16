@@ -178,11 +178,12 @@ func end(won: bool, silent := false) -> void:
 
 # ---------- on-demand sound palette (lazy-cached, zero warm-up cost) ----------
 
-## Distinct procedural audio for moves & spells across all 6 fighters (accepts snake_case or display names).
+## Distinct procedural audio for moves & spells across all 7 fighters (accepts snake_case or display names).
 func cast(spell: String, silent := false) -> void:
 	var norm := _norm_spell(spell)
-	var vol_db := -2.5 if (norm == "cube_drop" or norm == "grenade") else -3.5
-	var drive := 1.45 if (norm == "cube_drop" or norm == "grenade") else 1.3
+	var heavy_cast := norm in ["cube_drop", "grenade", "card_explosion", "rr_bang", "kickslam"]
+	var vol_db := -2.5 if heavy_cast else -3.5
+	var drive := 1.45 if heavy_cast else 1.3
 	var fn := func(buf: PackedFloat32Array) -> void:
 		match norm:
 			"fireball":
@@ -339,6 +340,96 @@ func cast(spell: String, silent := false) -> void:
 				_fm(buf, 420.0, 140.0, 2.76, 5.0, 0.60, 0.24, 0.36, 0.0, 0.0005)
 				_noise(buf, 0.11, 0.66, "high", 2400.0, 780.0, 0.0, 0.0005)
 				_noise(buf, 0.46, 0.64, "low", 1450.0, 75.0, 0.008, 0.006)
+			# --- Restless Gambler ---
+			"poker_chips":
+				# Crisp ceramic/clay casino chip clink-clatter-flick!
+				_noise(buf, 0.018, 0.48, "high", 3400.0, 7200.0, 0.0, 0.0003)
+				_noise(buf, 0.048, 0.36, "band", 1500.0, 4400.0, 0.002, 0.001)
+				_fm(buf, 3180.0, 3040.0, 2.76, 3.0, 0.35, 0.068, 0.34, 0.006, 0.0003)
+				_fm(buf, 4420.0, 4260.0, 1.63, 1.8, 0.20, 0.048, 0.22, 0.006, 0.0003)
+				_fm(buf, 3620.0, 3480.0, 2.41, 2.5, 0.30, 0.058, 0.28, 0.030, 0.0003)
+				_noise(buf, 0.012, 0.26, "high", 3800.0, 7400.0, 0.029, 0.0003)
+				_fm(buf, 2940.0, 2820.0, 2.87, 2.2, 0.25, 0.052, 0.22, 0.056, 0.0003)
+				_noise(buf, 0.012, 0.22, "high", 3200.0, 6800.0, 0.054, 0.0003)
+			"card_uppercut":
+				# Rapid playing-card riffle flutter (frrrt!) + sharp rising paper-razor slice
+				for i in 6:
+					var d := i * 0.013
+					var f_cut := 1800.0 + float(i) * 440.0
+					_noise(buf, 0.018, 0.34, "band", f_cut, f_cut * 1.45, d, 0.0004)
+					_tone(buf, "triangle", 520.0 + float(i) * 140.0, 260.0 + float(i) * 70.0, 0.014, 0.14, d, 0.0004)
+				_tone(buf, "warm", 180.0, 460.0, 0.12, 0.28, 0.042, 0.008)
+				_noise(buf, 0.16, 0.50, "band", 900.0, 5800.0, 0.046, 0.010)
+				_noise(buf, 0.12, 0.42, "high", 3600.0, 7800.0, 0.052, 0.004)
+				_fm(buf, 780.0, 2460.0, 2.14, 2.8, 0.45, 0.14, 0.28, 0.048, 0.004)
+			"kickslam":
+				# Heavy athletic martial whoosh + deep sub-bass heel impact slam
+				_noise(buf, 0.13, 0.46, "band", 480.0, 3100.0, 0.0, 0.012)
+				_noise(buf, 0.10, 0.32, "low", 720.0, 190.0, 0.004, 0.008)
+				_tone(buf, "warm", 142.0, 28.0, 0.34, 0.78, 0.048, 0.001)
+				_tone(buf, "sine", 76.0, 24.0, 0.38, 0.54, 0.052, 0.004)
+				_noise(buf, 0.048, 0.62, "high", 2200.0, 6200.0, 0.048, 0.0004)
+				_noise(buf, 0.30, 0.58, "low", 1500.0, 95.0, 0.050, 0.004)
+				_fm(buf, 410.0, 150.0, 2.37, 3.6, 0.40, 0.14, 0.24, 0.048, 0.0005)
+			"card_splash":
+				# Dramatic cascading deck-fountain flutter + rising shimmery gold whoosh
+				for i in 8:
+					var d := i * 0.020
+					var f_cut := 1600.0 + float(i) * 460.0
+					_noise(buf, 0.022, 0.30, "band", f_cut, f_cut * 1.4, d, 0.0005)
+					_noise(buf, 0.012, 0.20, "high", 3200.0 + float(i) * 350.0, 6800.0, d + 0.003, 0.0004)
+				_tone(buf, "warm", 175.0, 390.0, 0.22, 0.26, 0.010, 0.016)
+				_noise(buf, 0.30, 0.46, "band", 520.0, 4600.0, 0.015, 0.024)
+				_noise(buf, 0.26, 0.30, "high", 3000.0, 7200.0, 0.030, 0.020)
+				var gold_notes: Array[float] = [1046.50, 1318.51, 1567.98, 1975.53, 2093.00]
+				for i in gold_notes.size():
+					var gd := 0.045 + i * 0.034
+					_fm(buf, gold_notes[i], gold_notes[i], 2.0, 1.5, 0.12, 0.18 + i * 0.015, 0.16, gd, 0.002)
+			"card_explosion":
+				# Booming concussive deck blast + spraying razor-card flutter + sparkling gold chime tail
+				_tone(buf, "warm", 138.0, 26.0, 0.42, 0.80, 0.0, 0.001)
+				_tone(buf, "sine", 72.0, 22.0, 0.48, 0.56, 0.008, 0.004)
+				_noise(buf, 0.085, 0.66, "high", 2800.0, 780.0, 0.0, 0.0004)
+				_noise(buf, 0.42, 0.64, "low", 1700.0, 85.0, 0.006, 0.005)
+				var spray_times: Array[float] = [0.032, 0.056, 0.084, 0.114, 0.148, 0.184, 0.222]
+				for i in spray_times.size():
+					var sd := spray_times[i]
+					var sf := 2000.0 + float(i) * 420.0
+					_noise(buf, 0.024, 0.34 - i * 0.025, "band", sf, sf * 1.5, sd, 0.0004)
+					_fm(buf, 1320.0 + float(i) * 180.0, 2480.0 + float(i) * 160.0, 2.21, 2.2, 0.3, 0.036, 0.16, sd, 0.0005)
+				var chime_notes: Array[float] = [1567.98, 2093.00, 2637.02, 3135.96]
+				for i in chime_notes.size():
+					var cd := 0.095 + i * 0.042
+					_fm(buf, chime_notes[i], chime_notes[i], 2.0, 1.6, 0.10, 0.24 + i * 0.02, 0.16, cd, 0.002)
+			"roulette_table":
+				# Rapid spinning wooden roulette wheel clacks + whistling heavy table drop
+				var clack_times: Array[float] = [0.0, 0.026, 0.054, 0.084, 0.116, 0.152, 0.192]
+				for i in clack_times.size():
+					var cd := clack_times[i]
+					var cf := 1780.0 - float(i) * 55.0
+					_fm(buf, cf, cf * 0.56, 2.31, 2.8, 0.30, 0.024, 0.30, cd, 0.0003)
+					_noise(buf, 0.014, 0.26, "band", 2300.0, 950.0, cd, 0.0003)
+				_tone(buf, "sine", 1260.0, 240.0, 0.26, 0.24, 0.11, 0.012)
+				_tone(buf, "triangle", 630.0, 140.0, 0.25, 0.12, 0.11, 0.012)
+				_noise(buf, 0.28, 0.44, "band", 2400.0, 380.0, 0.12, 0.020)
+				_noise(buf, 0.26, 0.34, "low", 920.0, 160.0, 0.14, 0.016)
+			"slot_machine":
+				# Classic rapid mechanical slot-reel clicks + bright 3-note casino jackpot arpeggio
+				for i in 7:
+					var td := i * 0.024
+					var tf := 1120.0 + float(i % 3) * 140.0
+					_fm(buf, tf, tf * 0.55, 3.17, 3.2, 0.30, 0.018, 0.26, td, 0.0003)
+					_noise(buf, 0.009, 0.24, "high", 3000.0, 6600.0, td, 0.0002)
+				var arp: Array[float] = [1046.50, 1318.51, 1567.98]
+				for i in arp.size():
+					var ad := 0.172 + i * 0.062
+					var last := i == arp.size() - 1
+					_fm(buf, arp[i], arp[i], 2.0, 2.2, 0.15, 0.30 if last else 0.19, 0.26, ad, 0.002)
+					_tone(buf, "triangle", arp[i] * 2.0, arp[i] * 2.0, 0.22 if last else 0.14, 0.10, ad + 0.003, 0.002)
+			"rr_click":
+				_synth_rr_click(buf)
+			"rr_bang":
+				_synth_rr_bang(buf)
 			_:
 				_fm(buf, 520.0, 980.0, 2.0, 2.4, 0.30, 0.18, 0.30, 0.0, 0.008)
 				_noise(buf, 0.16, 0.28, "band", 900.0, 3000.0, 0.0, 0.014)
@@ -456,6 +547,126 @@ func block_break(silent := false) -> void:
 	_play(silent, "block_break", 0.06, -3.0, 1.35, fn)
 
 
+## Mechanical casino slot-reel spin resolving into a bright major triad chime (or dazzling 777 jackpot fanfare).
+func slot_spin(jackpot := false, silent := false) -> void:
+	var vol_db := -2.5 if jackpot else -3.5
+	var drive := 1.35 if jackpot else 1.2
+	var fn := func(buf: PackedFloat32Array) -> void:
+		if jackpot:
+			# Accelerated reel ticks + 7-7-7 lock bells
+			for i in 5:
+				var td := i * 0.022
+				_fm(buf, 1220.0 + float(i) * 90.0, 660.0, 3.17, 3.0, 0.30, 0.016, 0.24, td, 0.0003)
+				_noise(buf, 0.008, 0.22, "high", 3200.0, 6800.0, td, 0.0002)
+			var locks: Array[float] = [783.99, 1046.50, 1318.51]
+			for i in locks.size():
+				var ld := 0.050 + i * 0.042
+				_fm(buf, locks[i], locks[i], 2.0, 2.4, 0.20, 0.16, 0.24, ld, 0.001)
+			# Dazzling cascading 777 jackpot fanfare arpeggio
+			var fanfare: Array[float] = [1046.50, 1318.51, 1567.98, 1975.53, 2093.00, 2637.02, 3135.96]
+			for i in fanfare.size():
+				var fd := 0.175 + i * 0.048
+				var last := i == fanfare.size() - 1
+				_fm(buf, fanfare[i], fanfare[i], 2.0, 2.2, 0.14, 0.46 if last else 0.26, 0.22, fd, 0.002)
+				_tone(buf, "triangle", fanfare[i] * 0.5, fanfare[i] * 0.5, 0.42 if last else 0.20, 0.10, fd + 0.003, 0.003)
+			# Triumphant golden casino resolve chord
+			_chord(buf, "warm", [261.63, 523.25, 659.25, 783.99, 1046.50], 0.58, 0.12, 0.38, 0.010, 0.004)
+			# Cascading ceramic/metallic coin payout shower
+			var coin_freqs: Array[float] = [3320.0, 3980.0, 3560.0, 4420.0, 3780.0, 4860.0, 3440.0, 4240.0, 4680.0, 5120.0]
+			for i in coin_freqs.size():
+				var cd := 0.24 + i * 0.056
+				var cf := coin_freqs[i]
+				_fm(buf, cf, cf * 0.97, 2.76, 2.4, 0.20, 0.058, 0.18 - i * 0.008, cd, 0.0003)
+				_noise(buf, 0.010, 0.16, "high", 4000.0, 7600.0, cd, 0.0003)
+		else:
+			# Decelerating mechanical reel ticks
+			var ticks: Array[float] = [0.0, 0.020, 0.042, 0.068, 0.098, 0.132]
+			for i in ticks.size():
+				var td := ticks[i]
+				var tf := 1180.0 + float(i % 3) * 140.0
+				_fm(buf, tf, tf * 0.54, 3.17, 3.0, 0.30, 0.018, 0.26, td, 0.0003)
+				_noise(buf, 0.009, 0.22, "high", 3000.0, 6600.0, td, 0.0002)
+			# Bright C-major triad chime resolution
+			var triad: Array[float] = [1046.50, 1318.51, 1567.98]
+			for i in triad.size():
+				var ad := 0.162 + i * 0.060
+				var last := i == triad.size() - 1
+				_fm(buf, triad[i], triad[i], 2.0, 2.0, 0.14, 0.34 if last else 0.20, 0.24, ad, 0.002)
+				_tone(buf, "triangle", triad[i] * 2.0, triad[i] * 2.0, 0.24 if last else 0.14, 0.09, ad + 0.003, 0.002)
+			_chord(buf, "warm", [523.25, 659.25, 783.99], 0.34, 0.11, 0.282, 0.008, 0.003)
+	_play(silent, "slot_spin_%s" % jackpot, 0.02, vol_db, drive, fn)
+
+
+## Crisp metallic revolver cylinder spin ticks + sharp dry hammer CLICK! (Russian Roulette).
+func rr_click(silent := false) -> void:
+	var fn := func(buf: PackedFloat32Array) -> void:
+		_synth_rr_click(buf)
+	_play(silent, "rr_click", 0.03, -3.0, 1.25, fn)
+
+
+## Thunderous high-caliber magnum gunshot crack + massive sub-bass boom + triumphant golden brass ring!
+func rr_bang(silent := false) -> void:
+	var fn := func(buf: PackedFloat32Array) -> void:
+		_synth_rr_bang(buf)
+	_play(silent, "rr_bang", 0.025, -2.0, 1.5, fn)
+
+
+## Heavy wooden/brass roulette table smash + cascading ceramic chip scatter clatter!
+func roulette_crash(silent := false) -> void:
+	var fn := func(buf: PackedFloat32Array) -> void:
+		# Massive wooden/brass table impact smash
+		_tone(buf, "warm", 128.0, 26.0, 0.38, 0.78, 0.0, 0.001)
+		_tone(buf, "sine", 68.0, 22.0, 0.42, 0.52, 0.008, 0.004)
+		_noise(buf, 0.065, 0.58, "high", 2600.0, 6200.0, 0.0, 0.0004)
+		_noise(buf, 0.16, 0.64, "band", 1650.0, 340.0, 0.0, 0.0004)
+		_noise(buf, 0.34, 0.58, "low", 1350.0, 90.0, 0.006, 0.004)
+		# Brass roulette rim clang
+		_fm(buf, 620.0, 285.0, 2.76, 4.6, 0.55, 0.28, 0.34, 0.004, 0.0005)
+		_fm(buf, 1180.0, 940.0, 3.17, 2.8, 0.30, 0.22, 0.20, 0.012, 0.0005)
+		# Cascading ceramic casino chip scatter clatter
+		var chip_times: Array[float] = [0.048, 0.072, 0.095, 0.124, 0.156, 0.192, 0.232, 0.278, 0.328, 0.384]
+		var chip_freqs: Array[float] = [3260.0, 3840.0, 2980.0, 4320.0, 3520.0, 4120.0, 2860.0, 3680.0, 4480.0, 3140.0]
+		for i in chip_times.size():
+			var cd := chip_times[i]
+			var cf := chip_freqs[i]
+			var cvol := 0.28 - float(i) * 0.018
+			_fm(buf, cf, cf * 0.96, 2.72 + float(i % 3) * 0.08, 2.6, 0.25, 0.056, cvol, cd, 0.0003)
+			_noise(buf, 0.011, cvol * 0.85, "high", 3400.0, 7200.0, cd, 0.0003)
+	_play(silent, "roulette_crash", 0.04, -2.5, 1.4, fn)
+
+
+func _synth_rr_click(buf: PackedFloat32Array) -> void:
+	# Metallic revolver cylinder spin ratchet ticks
+	var spin_times: Array[float] = [0.0, 0.018, 0.038, 0.060, 0.086, 0.116]
+	for i in spin_times.size():
+		var sd := spin_times[i]
+		var sf := 3420.0 + float(i % 3) * 340.0
+		_fm(buf, sf, sf * 0.62, 3.83, 3.4, 0.40, 0.015, 0.22, sd, 0.0002)
+		_noise(buf, 0.007, 0.24, "high", 4400.0, 7800.0, sd, 0.0002)
+	# Sharp sear snap + dry metallic hammer CLICK!
+	_noise(buf, 0.012, 0.48, "high", 3200.0, 7400.0, 0.168, 0.0002)
+	_fm(buf, 2850.0, 1420.0, 3.41, 4.2, 0.50, 0.026, 0.36, 0.168, 0.0002)
+	_noise(buf, 0.018, 0.56, "high", 2600.0, 6800.0, 0.184, 0.0002)
+	_fm(buf, 2140.0, 960.0, 2.93, 3.8, 0.30, 0.048, 0.44, 0.184, 0.0002)
+	_tone(buf, "triangle", 620.0, 280.0, 0.025, 0.24, 0.184, 0.0003)
+
+
+func _synth_rr_bang(buf: PackedFloat32Array) -> void:
+	# Split-second steel firing pin snap
+	_fm(buf, 2600.0, 1400.0, 3.41, 3.6, 0.40, 0.014, 0.34, 0.0, 0.0002)
+	# Thunderous high-caliber magnum gunshot crack + massive sub-bass boom
+	_noise(buf, 0.075, 0.85, "high", 2600.0, 7800.0, 0.010, 0.0002)
+	_noise(buf, 0.22, 0.72, "band", 2400.0, 340.0, 0.010, 0.0003)
+	_tone(buf, "warm", 155.0, 24.0, 0.46, 0.88, 0.010, 0.0005)
+	_tone(buf, "sine", 82.0, 20.0, 0.52, 0.64, 0.014, 0.002)
+	_noise(buf, 0.52, 0.66, "low", 1900.0, 72.0, 0.012, 0.002)
+	# Triumphant golden brass ring cutting through the smoke (D major)
+	_fm(buf, 587.33, 587.33, 2.0, 2.4, 0.35, 0.50, 0.24, 0.052, 0.006)
+	_fm(buf, 880.00, 880.00, 2.0, 2.0, 0.28, 0.54, 0.22, 0.072, 0.006)
+	_fm(buf, 1174.66, 1174.66, 2.0, 1.6, 0.15, 0.56, 0.18, 0.092, 0.006)
+	_chord(buf, "warm", [293.66, 440.00, 587.33, 739.99], 0.46, 0.11, 0.060, 0.012, 0.004)
+
+
 # ---------- procedural battle groove & mute controls ----------
 
 ## Toggle the optional low-volume procedural retro-fantasy battle synth loop.
@@ -513,6 +724,32 @@ func _norm_spell(spell: String) -> String:
 			return s
 		"water_stream", "thunder_ball", "magic_missile", "blast_off", "grasping_hand":
 			return s
+	# Restless Gambler (checked before generic chip/kick keywords so POKER CHIPS & KICKSLAM never collide)
+	match s:
+		"poker_chips", "card_uppercut", "kickslam", "card_splash", "card_explosion":
+			return s
+		"roulette_table", "slot_machine", "rr_click", "rr_bang":
+			return s
+	if s.contains("poker") or s.contains("chip_throw") or s.contains("chips"):
+		return "poker_chips"
+	if s.contains("card_uppercut") or s.contains("uppercut"):
+		return "card_uppercut"
+	if s.contains("kickslam") or s.contains("kick_slam"):
+		return "kickslam"
+	if s.contains("card_splash") or s.contains("splash"):
+		return "card_splash"
+	if s.contains("card_explosion") or s.contains("explosion") or s.contains("deck_blast"):
+		return "card_explosion"
+	if s.contains("roulette_table") or s.contains("table"):
+		return "roulette_table"
+	if s.contains("slot_machine") or s.contains("slot"):
+		return "slot_machine"
+	if s.contains("rr_bang") or s.contains("magnum") or s.contains("revolver_bang"):
+		return "rr_bang"
+	if s.contains("rr_click") or s.contains("russian_roulette") or s.contains("roulette"):
+		return "rr_click"
+	if s.contains("card"):
+		return "card_uppercut"
 	# Cube Guy (check specific compound names before generic keywords)
 	if s.contains("cube_drop") or s.contains("orbital") or s.contains("meteor") or s.contains("comet"):
 		return "cube_drop"

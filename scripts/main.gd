@@ -151,6 +151,18 @@ func _ready() -> void:
 			sfx.barrier_hit()
 			if vfx:
 				vfx.barrier_hit(player.b.pos + Vector3(0, 1.05, 0)))
+	player.slot_rolled.connect(func(buff: String) -> void:
+		sfx.slot_spin(buff == "jackpot")
+		if vfx:
+			vfx.slot_burst(player.b.pos + Combat.fwd_of(player.yaw) * 1.6 + Vector3(0, 0.15, 0), buff)
+		if buff == "jackpot":
+			hud.flash("777 JACKPOT!"))
+	player.roulette_fired.connect(func(is_live: bool) -> void:
+		if is_live:
+			sfx.rr_bang()
+			player.shake(0.28)
+		else:
+			sfx.rr_click())
 
 	var args := OS.get_cmdline_user_args()
 	var fi := args.find("--fighter")
@@ -245,6 +257,18 @@ func _ensure_player2() -> void:
 			sfx.barrier_hit()
 			if vfx:
 				vfx.barrier_hit(player2.b.pos + Vector3(0, 1.05, 0)))
+	player2.slot_rolled.connect(func(buff: String) -> void:
+		sfx.slot_spin(buff == "jackpot")
+		if vfx:
+			vfx.slot_burst(player2.b.pos + Combat.fwd_of(player2.yaw) * 1.6 + Vector3(0, 0.15, 0), buff)
+		if buff == "jackpot" and hud2:
+			hud2.flash("777 JACKPOT!"))
+	player2.roulette_fired.connect(func(is_live: bool) -> void:
+		if is_live:
+			sfx.rr_bang()
+			player2.shake(0.28)
+		else:
+			sfx.rr_click())
 	for pair: Array in [[player, L_P1_BODY], [player2, L_P2_BODY]]:
 		var av: Node3D = AvatarScript.new()
 		add_child(av)

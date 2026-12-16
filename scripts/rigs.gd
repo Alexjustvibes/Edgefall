@@ -5,6 +5,8 @@ class_name Rigs
 
 
 static func build(fighter: String, cam: Node3D) -> Dictionary:
+	if fighter == "gambler":
+		return build_gambler(cam)
 	if fighter == "bender":
 		return build_bender(cam)
 	if fighter == "spiderguy":
@@ -14,6 +16,243 @@ static func build(fighter: String, cam: Node3D) -> Dictionary:
 	if fighter == "cube":
 		return build_cube(cam)
 	return build_wizard(cam) if fighter == "wizard" else build_hammer(cam)
+
+
+## Shared Restless Gambler tailored noir tuxedo sleeve with satin crimson stripe,
+## crisp ivory French shirt cuff, and square gold-and-crimson cufflink.
+## `side`: -1.0 for left arm, +1.0 for right arm.
+static func _build_gambler_sleeve(parent: Node3D, side: float, tux: Material, tux_dark: Material,
+		crimson: Material, cuff_white: Material, cuff_shade: Material, gold: Material) -> void:
+	var rot_z := Vector3(-PI / 2.0, 0.0, 0.0)
+	var sx_off := -side * 0.016
+	# Tapered noir tuxedo jacket forearm sleeve
+	_mesh(parent, _cyl(0.048, 0.068, 0.245, 12), tux, Vector3(sx_off, -0.020, 0.112), rot_z)
+	# Shadowed jacket cuff interior
+	_mesh(parent, _cyl(0.044, 0.041, 0.042, 10), tux_dark, Vector3(sx_off * 0.55, -0.015, -0.002), rot_z)
+	# Tailored satin crimson tuxedo stripe & fine gold piping along the upper outer sleeve
+	_mesh(parent, _box(0.011, 0.008, 0.220), crimson, Vector3(sx_off + side * 0.036, 0.014, 0.106), Vector3(0.0, 0.0, -side * 0.42))
+	_mesh(parent, _box(0.004, 0.009, 0.220), gold, Vector3(sx_off + side * 0.030, 0.020, 0.106), Vector3(0.0, 0.0, -side * 0.42))
+	# Three small gold tuxedo sleeve buttons lined near the jacket hem
+	for i in 3:
+		var bz := 0.016 + float(i) * 0.020
+		_mesh(parent, _cyl(0.0055, 0.0055, 0.006, 8), gold,
+			Vector3(sx_off * 0.72 + side * 0.050, -0.012, bz), Vector3(0.0, 0.0, PI / 2.0))
+	# Crisp ivory French shirt cuff emerging neatly from the tuxedo sleeve
+	_mesh(parent, _cyl(0.042, 0.044, 0.050, 12), cuff_white, Vector3(sx_off * 0.35, -0.012, -0.024), rot_z)
+	_mesh(parent, _cyl(0.0445, 0.0445, 0.008, 12), cuff_shade, Vector3(sx_off * 0.35, -0.012, -0.010), rot_z)
+	# Folded French cuff tab on the outer flank
+	_mesh(parent, _box(0.010, 0.034, 0.044), cuff_white, Vector3(sx_off * 0.35 + side * 0.043, -0.010, -0.024))
+	# Square gold cufflink with crimson enamel center on the outer French cuff
+	_mesh(parent, _box(0.012, 0.017, 0.017), gold, Vector3(sx_off * 0.35 + side * 0.049, -0.010, -0.028))
+	_mesh(parent, _box(0.014, 0.009, 0.009), crimson, Vector3(sx_off * 0.35 + side * 0.050, -0.010, -0.028))
+
+
+## Crisp ivory playing card with gold border foil, glowing razor aura edges, and crimson/ink suit pips.
+static func _build_playing_card(parent: Node3D, at: Vector3, rot: Vector3, is_red: bool,
+		card_ivory: Material, card_back: Material, gold: Material, suit_mat: Material,
+		card_glow: Material) -> void:
+	var card := Node3D.new()
+	card.position = at
+	card.rotation = rot
+	parent.add_child(card)
+	# Pivot sits near the bottom third wedged between his knuckles; upper 2/3 fans out cleanly
+	var c_off := Vector3(0.0, 0.042, -0.014)
+	var cw := 0.056
+	var ch := 0.088
+	var ct := 0.0034
+	# Ivory card stock body
+	_mesh(card, _box(cw, ch, ct), card_ivory, c_off)
+	# Subtle ornate dark-plum back panel inset on the forward (-Z) face
+	_mesh(card, _box(cw - 0.012, ch - 0.014, 0.0012), card_back, c_off + Vector3(0.0, 0.0, -ct * 0.52))
+	_mesh(card, _box(0.014, 0.014, 0.0014), gold, c_off + Vector3(0.0, 0.0, -ct * 0.56), Vector3(0.0, 0.0, PI / 4.0))
+	# Gold border foil frame around the camera-facing (+Z) face & outer rim
+	for sy: float in [-1.0, 1.0]:
+		_mesh(card, _box(cw - 0.004, 0.0028, ct + 0.0008), gold, c_off + Vector3(0.0, sy * (ch * 0.5 - 0.0045), 0.0))
+	for sx: float in [-1.0, 1.0]:
+		_mesh(card, _box(0.0028, ch - 0.004, ct + 0.0008), gold, c_off + Vector3(sx * (cw * 0.5 - 0.0045), 0.0, 0.0))
+	# Glowing gold/crimson edge aura strips along the top & outer razor edges (bound to `glow`)
+	_mesh(card, _box(cw + 0.003, 0.0026, ct + 0.0012), card_glow, c_off + Vector3(0.0, ch * 0.5 + 0.0005, 0.0))
+	for sx: float in [-1.0, 1.0]:
+		_mesh(card, _box(0.0024, ch + 0.002, ct + 0.0012), card_glow, c_off + Vector3(sx * (cw * 0.5 + 0.0004), 0.0, 0.0))
+	# Center suit pip & twin corner pips on the camera-facing (+Z) face
+	var face_z := ct * 0.5 + 0.0006
+	if is_red:
+		# Crimson Diamond center emblem + top-left & bottom-right corner diamonds
+		_mesh(card, _box(0.017, 0.017, 0.0014), suit_mat, c_off + Vector3(0.0, 0.002, face_z), Vector3(0.0, 0.0, PI / 4.0))
+		_mesh(card, _box(0.008, 0.008, 0.0018), gold, c_off + Vector3(0.0, 0.002, face_z + 0.0003), Vector3(0.0, 0.0, PI / 4.0))
+		for s: float in [-1.0, 1.0]:
+			_mesh(card, _box(0.0065, 0.0065, 0.0014), suit_mat,
+				c_off + Vector3(-s * (cw * 0.31), s * (ch * 0.34), face_z), Vector3(0.0, 0.0, PI / 4.0))
+	else:
+		# Noir Ace of Spades emblem (upper diamond tip + twin lobes + stem) + corner pips
+		_mesh(card, _box(0.014, 0.014, 0.0014), suit_mat, c_off + Vector3(0.0, 0.005, face_z), Vector3(0.0, 0.0, PI / 4.0))
+		for sx: float in [-1.0, 1.0]:
+			_mesh(card, _box(0.0085, 0.0085, 0.0014), suit_mat, c_off + Vector3(sx * 0.0046, -0.001, face_z), Vector3(0.0, 0.0, PI / 4.0))
+		_mesh(card, _box(0.005, 0.009, 0.0014), suit_mat, c_off + Vector3(0.0, -0.009, face_z))
+		_mesh(card, _box(0.011, 0.0028, 0.0014), suit_mat, c_off + Vector3(0.0, -0.013, face_z))
+		for s: float in [-1.0, 1.0]:
+			_mesh(card, _box(0.0062, 0.0062, 0.0014), suit_mat,
+				c_off + Vector3(-s * (cw * 0.31), s * (ch * 0.34), face_z), Vector3(0.0, 0.0, PI / 4.0))
+
+
+## Detailed 6-sided ruby casino die with beveled edges, gold corner trim, glowing core/chamfer veins,
+## and crisp recessed ivory pips on all 6 faces (opposite faces sum to 7).
+static func _build_casino_die(parent: Node3D, at: Vector3, rot: Vector3, sz: float,
+		ruby_die: Material, ruby_dark: Material, gold: Material, pip_ivory: Material,
+		die_glow: Material) -> void:
+	var die := Node3D.new()
+	die.position = at
+	die.rotation = rot
+	parent.add_child(die)
+	var h := sz * 0.5
+	# Glossy ruby beveled cube body (3 intersecting slabs + deep ruby inner bevel core)
+	_mesh(die, _box(sz * 0.94, sz * 0.94, sz * 0.94), ruby_dark, Vector3.ZERO)
+	_mesh(die, _box(sz, sz * 0.84, sz * 0.84), ruby_die, Vector3.ZERO)
+	_mesh(die, _box(sz * 0.84, sz, sz * 0.84), ruby_die, Vector3.ZERO)
+	_mesh(die, _box(sz * 0.84, sz * 0.84, sz), ruby_die, Vector3.ZERO)
+	# Gold corner bevel caps & glowing chamfered edge veins (bound to `wand_glow`)
+	var edge_len := sz * 0.72
+	var edge_t := sz * 0.055
+	var c_off := h * 0.88
+	for a: float in [-1.0, 1.0]:
+		for b: float in [-1.0, 1.0]:
+			_mesh(die, _box(edge_len, edge_t, edge_t), die_glow, Vector3(0.0, a * c_off, b * c_off))
+			_mesh(die, _box(edge_t, edge_len, edge_t), die_glow, Vector3(a * c_off, 0.0, b * c_off))
+			_mesh(die, _box(edge_t, edge_t, edge_len), die_glow, Vector3(a * c_off, b * c_off, 0.0))
+			for c: float in [-1.0, 1.0]:
+				_mesh(die, _box(sz * 0.14, sz * 0.14, sz * 0.14), gold, Vector3(a * c_off, b * c_off, c * c_off))
+	# Crisp ivory pips on all 6 faces (+Y=6, -Y=1, +Z=5, -Z=2, +X=4, -X=3)
+	var step := sz * 0.255
+	var pip_r := sz * 0.088
+	var pip_h := sz * 0.036
+	var face_d := h + pip_h * 0.28
+	var rot_x := Vector3(0.0, 0.0, PI / 2.0)
+	var rot_z := Vector3(PI / 2.0, 0.0, 0.0)
+	# +Y face: 6 pips
+	for p: Vector2 in [Vector2(-1, -1), Vector2(-1, 0), Vector2(-1, 1), Vector2(1, -1), Vector2(1, 0), Vector2(1, 1)]:
+		_mesh(die, _cyl(pip_r, pip_r, pip_h, 8), pip_ivory, Vector3(p.x * step, face_d, p.y * step))
+	# -Y face: 1 pip (Ace pip slightly bolder)
+	_mesh(die, _cyl(pip_r * 1.25, pip_r * 1.25, pip_h, 8), pip_ivory, Vector3(0.0, -face_d, 0.0))
+	# +Z face: 5 pips
+	for p: Vector2 in [Vector2(-1, -1), Vector2(-1, 1), Vector2(0, 0), Vector2(1, -1), Vector2(1, 1)]:
+		_mesh(die, _cyl(pip_r, pip_r, pip_h, 8), pip_ivory, Vector3(p.x * step, p.y * step, face_d), rot_z)
+	# -Z face: 2 pips
+	for p: Vector2 in [Vector2(-1, -1), Vector2(1, 1)]:
+		_mesh(die, _cyl(pip_r, pip_r, pip_h, 8), pip_ivory, Vector3(p.x * step, p.y * step, -face_d), rot_z)
+	# +X face: 4 pips
+	for p: Vector2 in [Vector2(-1, -1), Vector2(-1, 1), Vector2(1, -1), Vector2(1, 1)]:
+		_mesh(die, _cyl(pip_r, pip_r, pip_h, 8), pip_ivory, Vector3(face_d, p.x * step, p.y * step), rot_x)
+	# -X face: 3 pips
+	for p: Vector2 in [Vector2(-1, -1), Vector2(0, 0), Vector2(1, 1)]:
+		_mesh(die, _cyl(pip_r, pip_r, pip_h, 8), pip_ivory, Vector3(-face_d, p.x * step, p.y * step), rot_x)
+
+
+## RESTLESS GAMBLER: tailored noir tuxedo sleeves with satin crimson stripe, crisp ivory French cuffs & gold cufflinks;
+## Left hand: tight brawler's fist with 3 ivory playing cards fanned cleanly between his fingers;
+## Right hand: sleek V-pinch index & middle fingers holding a detailed glossy ruby 6-sided casino die.
+static func build_gambler(cam: Node3D) -> Dictionary:
+	var root := Node3D.new()
+	cam.add_child(root)
+
+	var tux := _mat("#181922", 0.72, 0.06)
+	var tux_dark := _mat("#101118", 0.84, 0.04)
+	var crimson := _mat("#e63950", 0.36, 0.14)
+	var cuff_white := _mat("#f5f0e1", 0.78, 0.0)
+	var cuff_shade := _mat("#dcd4be", 0.86, 0.0)
+	var gold := _mat("#f2c14e", 0.22, 0.92)
+	var skin := _mat("#dfb28e", 0.70, 0.0)
+	var skin_shade := _mat("#c69570", 0.78, 0.0)
+	var card_ivory := _mat("#f7f2e4", 0.46, 0.04)
+	var card_back := _mat("#221628", 0.50, 0.08)
+	var card_ink := _mat("#14141c", 0.55, 0.06)
+	var card_red := _mat("#e63950", 0.36, 0.08)
+	var ruby_die := _mat("#c91d36", 0.14, 0.18)
+	var ruby_dark := _mat("#8c0f22", 0.20, 0.22)
+	var pip_ivory := _emissive_mat("#fff8e8", "#ffe4b5", 0.48, 0.30, 0.05)
+	var card_glow := _glow_mat("#f2c14e", 0.18, 0.55, 2.5)
+	var die_glow := _glow_mat("#ff4d66", 0.14, 0.35, 2.7)
+	var rot_z := Vector3(-PI / 2.0, 0.0, 0.0)
+
+	# --- LEFT HAND (`pivot`): tight brawler's fist with 3 fanned playing cards between his fingers ---
+	var pivot := Node3D.new()
+	pivot.position = Vector3(-0.24, -0.26, -0.3)
+	root.add_child(pivot)
+	_build_gambler_sleeve(pivot, -1.0, tux, tux_dark, crimson, cuff_white, cuff_shade, gold)
+
+	var fist := Node3D.new()
+	fist.rotation = Vector3(0.08, -0.10, -0.28)
+	pivot.add_child(fist)
+	# Sculpted wrist, palm & thenar muscle pad
+	_mesh(fist, _cyl(0.031, 0.036, 0.048, 10), skin_shade, Vector3(0.0, -0.008, -0.048), rot_z)
+	_mesh(fist, _box(0.086, 0.044, 0.086), skin, Vector3(0.0, -0.004, -0.088))
+	_mesh(fist, _sphere(0.024, 8, 6), skin, Vector3(0.032, -0.008, -0.084), Vector3.ZERO, Vector3(0.95, 0.78, 1.22))
+	# Knuckle ridge & 4 sculpted knuckles (index on inner +X, pinky on outer -X)
+	_mesh(fist, _cyl(0.019, 0.019, 0.086, 10), skin_shade, Vector3(0.0, 0.004, -0.128), Vector3(0.0, 0.0, PI / 2.0))
+	var fist_lens: Array[float] = [0.048, 0.052, 0.048, 0.040]
+	for i in 4:
+		var fx := 0.0315 - float(i) * 0.021
+		var fl := fist_lens[i]
+		_mesh(fist, _sphere(0.0135, 8, 5), skin, Vector3(fx, 0.008, -0.130))
+		# Curled proximal phalanx
+		_mesh(fist, _box(0.0175, 0.021, fl * 0.58), skin, Vector3(fx, -0.008, -0.140), Vector3(-0.92, 0.0, 0.0))
+		# Curled middle phalanx tucked tight into a brawler's fist
+		_mesh(fist, _box(0.016, 0.019, fl * 0.48), skin_shade, Vector3(fx, -0.027, -0.131), Vector3(-2.12, 0.0, 0.0))
+		# Distal tip pressed firmly against palm
+		_mesh(fist, _box(0.0145, 0.016, fl * 0.34), skin_shade, Vector3(fx, -0.026, -0.112))
+	# Tucked thumb locking across the front of the curled index & middle fingers
+	_mesh(fist, _box(0.021, 0.022, 0.046), skin, Vector3(0.046, -0.010, -0.100), Vector3(-0.24, -0.45, 0.0))
+	_mesh(fist, _box(0.018, 0.020, 0.038), skin_shade, Vector3(0.026, -0.025, -0.134), Vector3(-0.28, -1.20, 0.0))
+
+	# 3 Playing Cards tucked cleanly between his fingers (index/middle, middle/ring, ring/pinky) & fanned out!
+	_build_playing_card(fist, Vector3(0.021, 0.010, -0.134), Vector3(0.26, -0.26, -0.34), true,
+		card_ivory, card_back, gold, card_red, card_glow)
+	_build_playing_card(fist, Vector3(0.0, 0.014, -0.135), Vector3(0.20, -0.10, -0.02), false,
+		card_ivory, card_back, gold, card_ink, card_glow)
+	_build_playing_card(fist, Vector3(-0.021, 0.010, -0.134), Vector3(0.26, 0.08, 0.30), true,
+		card_ivory, card_back, gold, card_red, card_glow)
+
+	# --- RIGHT HAND (`wand_pivot`): sleek V-pinch fingers holding a detailed 6-sided casino die ---
+	var die_hand := Node3D.new()
+	die_hand.position = Vector3(0.23, -0.27, -0.3)
+	root.add_child(die_hand)
+	_build_gambler_sleeve(die_hand, 1.0, tux, tux_dark, crimson, cuff_white, cuff_shade, gold)
+
+	var hand_r := Node3D.new()
+	hand_r.rotation = Vector3(0.10, 0.14, 0.24)
+	die_hand.add_child(hand_r)
+	# Sculpted wrist, palm, thenar pad & knuckle ridge
+	_mesh(hand_r, _cyl(0.031, 0.036, 0.048, 10), skin_shade, Vector3(0.0, -0.008, -0.048), rot_z)
+	_mesh(hand_r, _box(0.082, 0.038, 0.086), skin, Vector3(0.0, -0.004, -0.088))
+	_mesh(hand_r, _sphere(0.023, 8, 6), skin, Vector3(-0.032, -0.006, -0.084), Vector3.ZERO, Vector3(0.95, 0.76, 1.22))
+	_mesh(hand_r, _cyl(0.017, 0.017, 0.082, 8), skin_shade, Vector3(0.0, 0.002, -0.129), Vector3(0.0, 0.0, PI / 2.0))
+	# Index finger (inner -X) extended in sleek V-pinch cradling left flank of the die
+	_mesh(hand_r, _box(0.016, 0.017, 0.034), skin, Vector3(-0.030, 0.006, -0.146), Vector3(0.16, 0.16, 0.0))
+	_mesh(hand_r, _box(0.0145, 0.0155, 0.030), skin, Vector3(-0.035, 0.015, -0.172), Vector3(0.24, 0.06, 0.0))
+	_mesh(hand_r, _box(0.013, 0.014, 0.024), skin_shade, Vector3(-0.036, 0.022, -0.194), Vector3(0.20, -0.16, 0.0))
+	# Middle finger extended in sleek V-pinch cradling right flank of the die
+	_mesh(hand_r, _box(0.016, 0.017, 0.036), skin, Vector3(-0.002, 0.006, -0.147), Vector3(0.16, -0.22, 0.0))
+	_mesh(hand_r, _box(0.0145, 0.0155, 0.032), skin, Vector3(0.009, 0.015, -0.174), Vector3(0.24, -0.14, 0.0))
+	_mesh(hand_r, _box(0.013, 0.014, 0.025), skin_shade, Vector3(0.016, 0.022, -0.196), Vector3(0.20, 0.12, 0.0))
+	# Ring & Pinky fingers curled cleanly down out of the way of the V-pinch
+	var curl_xs: Array[float] = [0.018, 0.036]
+	var curl_ls: Array[float] = [0.044, 0.036]
+	for i in 2:
+		var rx := curl_xs[i]
+		var rl := curl_ls[i]
+		_mesh(hand_r, _box(0.0155, 0.018, rl * 0.56), skin, Vector3(rx, -0.010, -0.138), Vector3(-0.95, 0.0, 0.0))
+		_mesh(hand_r, _box(0.014, 0.016, rl * 0.46), skin_shade, Vector3(rx, -0.028, -0.128), Vector3(-2.10, 0.0, 0.0))
+	# Braced thumb posed gracefully along the inner palm underside
+	_mesh(hand_r, _box(0.020, 0.021, 0.044), skin, Vector3(-0.046, -0.008, -0.100), Vector3(0.04, 0.50, 0.0))
+	_mesh(hand_r, _box(0.017, 0.018, 0.034), skin_shade, Vector3(-0.048, -0.004, -0.130), Vector3(0.18, 0.25, 0.0))
+
+	# Detailed 6-sided glossy ruby casino die pinched right between the index & middle fingers
+	_build_casino_die(hand_r, Vector3(-0.010, 0.024, -0.186), Vector3(0.42, 0.56, 0.28), 0.048,
+		ruby_die, ruby_dark, gold, pip_ivory, die_glow)
+	# Subtle warm gold OmniLight3D illuminating the ruby die & pinched fingers (energy <= 0.24, shadow off)
+	_light(hand_r, Vector3(-0.010, 0.034, -0.192), "#f2c14e", 0.22, 1.0)
+
+	return {"root": root, "pivot": pivot, "base_z": -0.3, "glow": card_glow,
+		"wand_pivot": die_hand, "wand_base_z": -0.3, "wand_glow": die_glow, "dagger": null, "tome": null}
 
 
 ## Shared stylized voxel-craft beveled mustard sleeve, dark stitched cuff with bronze rivets,

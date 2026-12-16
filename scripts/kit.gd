@@ -74,6 +74,12 @@ const BURROW_POP := 6.0       # BURROW DASH (ground): m/s up when he pops out
 const BURROW_SINK := 1.0      # ... how far his view/body dips under the floor line while burrowing (looks only)
 const BURROW_EDGE := 0.7      # ... it stops when there's no floor this far ahead (it never takes him off the stage)
 
+# ---- RESTLESS GAMBLER (see his section of fighters.gd) ----
+const GAM_BUFF_TIME := 9.0    # s a SLOT MACHINE buff lasts
+const GAM_SLOT_CD := 5.0      # s cooldown between SLOT MACHINE spins
+const GAM_SPEED_MULT := 1.35  # SPEED / JACKPOT movement speed & air-accel multiplier
+const GAM_STR_MULT := 1.35    # STRENGTH / JACKPOT damage & knockback multiplier
+
 ## Damage dealt by the last element hit (base + any SEAR/sling bonus). Projectiles report it.
 static var last_dealt := 0.0
 
@@ -213,7 +219,9 @@ static func slam_step(b: Body, yaw: float, target: Body, proj: Node, fighter: St
 		var dy := target.pos.y - b.pos.y
 		if hd < 1.3 and dy > -2.2 and dy < 0.9:
 			b.slam = false
-			var kb := Combat.apply_hit(target, "specialAir", "down", yaw, fighter)
+			var slam_kind := "normalAir" if fighter == "gambler" else "specialAir"
+			var mult := gambler_strength_mult(b) if fighter == "gambler" else 1.0
+			var kb := Combat.apply_hit(target, slam_kind, "down", yaw, fighter, 0.0, mult)
 			b.vel = Vector3()
 			b.blast_t = 0.3                            # hang at the impact a beat, then fall
 			return kb
@@ -595,10 +603,10 @@ static func cap_init(b: Body) -> void:
 ##   - always: knockback ×HEAVY_KB (armor);
 ##   - the BARRIER stops recharging for BARRIER_DELAY s; an empty BARRIER just stays empty (no stun).
 ## Knockback is computed from the hit's full damage (before the soak). Any THRUST/lunge in progress is cut off.
-static func armored_hit(target: Body, kind: String, dir: String, yaw: float, fighter: String, bonus: float) -> float:
+static func armored_hit(target: Body, kind: String, dir: String, yaw: float, fighter: String, bonus: float, dmg_mult := 1.0) -> float:
 	var before := target.damage
 	var shielded := target.barrier > 0.0
-	var speed := Combat.hit_core(target, kind, dir, yaw, fighter, bonus)
+	var speed := Combat.hit_core(target, kind, dir, yaw, fighter, bonus, dmg_mult)
 	var dealt := target.damage - before
 	var soak := 0.0
 	if shielded and Combat.move(fighter, kind, dir).get("chip", false):
@@ -903,4 +911,124 @@ static func cube_recovery(b: Body, ready: bool, pending: String) -> Dictionary:
 		out.act = "slab"
 	elif falling and b.pos.y < 1.0 and not b.used_up:
 		out.act = "leap"
+	return out
+
+
+# ==================== RESTLESS GAMBLER ====================
+
+## Count down RESTLESS GAMBLER's buff, slot cooldown, and Russian Roulette flash timers.
+static func gambler_tick(b: Body, dt: float) -> void:
+	if b.gamble_buff_t > 0.0:
+		b.gamble_buff_t -= dt
+		if b.gamble_buff_t <= 0.0:
+			b.gamble_buff_t = 0.0
+			b.gamble_buff = ""
+	if b.slot_cd > 0.0:
+		b.slot_cd = maxf(0.0, b.slot_cd - dt)
+	if b.rr_flash_t > 0.0:
+		b.rr_flash_t = maxf(0.0, b.rr_flash_t - dt)
+
+
+## Spin the SLOT MACHINE. Returns the rolled buff ("speed" | "strength" | "jump" | "jackpot"), or "" if on cooldown.
+## Pass r in [0, 1) for deterministic rolls in tests.
+static func gambler_roll_slot(b: Body, r := -1.0) -> String:
+	if b.slot_cd > 0.0:
+		return ""
+	var roll: float = randf() if r < 0.0 else r
+	var buff := "jackpot"
+	if roll < 0.29:
+		buff = "speed"
+	elif roll < 0.58:
+		buff = "strength"
+	elif roll < 0.88:
+		buff = "jump"
+	b.gamble_buff = buff
+	b.gamble_buff_t = GAM_BUFF_TIME
+	b.slot_cd = GAM_SLOT_CD
+	if buff == "jump" or buff == "jackpot":
+		b.air_jumps = 0
+	return buff
+
+
+## Air jump cap for RESTLESS GAMBLER: +1 extra air jump while JUMP or JACKPOT is active.
+static func gambler_max_air_jumps(b: Body) -> int:
+	if b.gamble_buff_t > 0.0 and (b.gamble_buff == "jump" or b.gamble_buff == "jackpot"):
+		return Tune.MAX_AIR_JUMPS + 1
+	return Tune.MAX_AIR_JUMPS
+
+
+## Movement speed / air-accel multiplier from SPEED or JACKPOT buff (1.0 otherwise).
+static func gambler_speed_mult(b: Body) -> float:
+	if b.gamble_buff_t > 0.0 and (b.gamble_buff == "speed" or b.gamble_buff == "jackpot"):
+		return GAM_SPEED_MULT
+	return 1.0
+
+
+## Damage & knockback multiplier from STRENGTH or JACKPOT buff (1.0 otherwise).
+static func gambler_strength_mult(b: Body) -> float:
+	if b.gamble_buff_t > 0.0 and (b.gamble_buff == "strength" or b.gamble_buff == "jackpot"):
+		return GAM_STR_MULT
+	return 1.0
+
+
+## Pull the RUSSIAN ROULETTE trigger: 1 / rr_chambers chance of a live shot (escalating 1/6 → 1/1).
+## Live resets rr_chambers to 6 and sets rr_last = "bang"; blank decrements rr_chambers and sets rr_last = "click".
+static func gambler_russian_roulette(b: Body, r := -1.0) -> bool:
+	var chambers := maxi(1, b.rr_chambers)
+	var roll: float = randf() if r < 0.0 else r
+	var live := chambers <= 1 or roll < (1.0 / float(chambers))
+	b.rr_flash_t = 0.65
+	if live:
+		b.rr_last = "bang"
+		b.rr_chambers = 6
+	else:
+		b.rr_last = "click"
+		b.rr_chambers = maxi(1, chambers - 1)
+	return live
+
+
+## Once, when a RESTLESS GAMBLER move goes active: CARD SPLASH hop, SLOT MACHINE roll, air KICKSLAM dive,
+## or RUSSIAN ROULETTE trigger. Returns {"slot": buff, "rr": "" | "click" | "bang"} for audio/VFX cues.
+static func gambler_active_fx(b: Body, m: Dictionary, yaw: float, pitch: float, proj: Node, target: Body, fighter: String, _dir: String, r := -1.0) -> Dictionary:
+	var out := {"slot": "", "rr": ""}
+	if m.has("hop") and not b.used_up:                 # CARD SPLASH: once per trip into the air
+		var f := Combat.fwd_of(yaw)
+		b.used_up = true
+		b.vel = Vector3(f.x * float(m.hop.fwd), float(m.hop.up), f.z * float(m.hop.fwd))
+		b.grounded = false
+		b.root_t = 0.0
+	if m.get("slot", false):                           # SLOT MACHINE: roll a buff (respects slot_cd)
+		var buff := gambler_roll_slot(b, r)
+		out.slot = buff
+		if buff != "" and proj:
+			proj.cast(b, yaw, 0.0, target, fighter, "fx", "slot")
+	if m.has("slam"):                                  # air KICKSLAM: fast-fall dive (Kit.slam_step does the rest)
+		b.vel = Vector3(b.vel.x * 0.3, -float(m.slam.speed), b.vel.z * 0.3)
+		b.blast_t = 0.0
+		b.slam = true
+	if m.get("roulette_gun", false):                   # RUSSIAN ROULETTE: escalating live chamber
+		var live := gambler_russian_roulette(b, r)
+		out.rr = "bang" if live else "click"
+		if proj:
+			proj.cast(b, yaw, pitch, target, fighter, "fx", "rr_live" if live else "rr_blank")
+	return out
+
+
+## RESTLESS GAMBLER's recovery plan, for auto-players (the bot and the balance sim). Returns {yaw, act} with
+## act = "" | "jump" | "hop". Uses all available air jumps (including JUMP/JACKPOT bonus) + CARD SPLASH up.
+static func gambler_recovery(b: Body, ready: bool, _pending: String) -> Dictionary:
+	var lip := Vector3(clampf(b.pos.x, -STAGE_HALF.x, STAGE_HALF.x), 0.0, clampf(b.pos.z, -STAGE_HALF.y, STAGE_HALF.y))
+	var to := Vector3(lip.x - b.pos.x, 0, lip.z - b.pos.z)
+	var face := atan2(-to.x, -to.z) if to.length() > 0.05 else atan2(b.pos.x, b.pos.z)
+	var out := {"yaw": face, "act": ""}
+	if not ready:
+		return out
+	var falling := b.vel.y < 0.0
+	var max_jumps := gambler_max_air_jumps(b)
+	if b.grounded:
+		out.act = "jump"
+	elif falling and b.pos.y < 1.0 and b.air_jumps < max_jumps:
+		out.act = "jump"
+	elif (falling or b.pos.y < -2.5) and b.pos.y < 1.0 and not b.used_up:
+		out.act = "hop"
 	return out

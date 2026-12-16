@@ -438,7 +438,7 @@ func _init() -> void:
 			print(" | ".join(trace.slice(0, 40)))
 
 	# ---------- roster, menu cycling, bots ----------
-	o.append(check(Fighters.ORDER.size() == 6 and Fighters.ORDER[5] == "cube" and Fighters.INFO.cube.name == "CUBE GUY" \
+	o.append(check(Fighters.ORDER.size() >= 6 and Fighters.ORDER[5] == "cube" and Fighters.INFO.cube.name == "CUBE GUY" \
 		and Fighters.INFO.cube.short == "CUBE" and Combat.move_name("specialAir", "down", "cube") == "CUBE DROP",
 		"roster: %s / %s (#%d of %d), signature %s" % [Fighters.INFO.cube.name, Fighters.INFO.cube.short, Fighters.ORDER.find("cube") + 1,
 		Fighters.ORDER.size(), Combat.move_name("specialAir", "down", "cube")]))

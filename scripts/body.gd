@@ -55,10 +55,23 @@ var slab_air := false               # an air SLAB DOWN (stepping stone) was used
 var burrow_t := 0.0                 # BURROW DASH: s of dash left
 var burrow_v := Vector3()           # ... the velocity it holds him at
 var burrow_air := false             # ... the air version (a down-forward dash) or the ground one (under the floor line)
+# ---- RESTLESS GAMBLER (see Kit). All zero/default for anyone else ----
+var gamble_buff := ""               # "" | "speed" | "strength" | "jump" | "jackpot"
+var gamble_buff_t := 0.0            # s left on the active SLOT MACHINE buff
+var slot_cd := 0.0                  # s until SLOT MACHINE can spin again
+var rr_chambers := 6                # chambers left before RUSSIAN ROULETTE is guaranteed live (6..1)
+var rr_last := ""                   # "" | "click" | "bang"
+var rr_flash_t := 0.0               # s the RUSSIAN ROULETTE tell/flash stays visible
 
 
 ## Drop every element status (respawn, new match).
 func clear_status() -> void:
+	gamble_buff = ""
+	gamble_buff_t = 0.0
+	slot_cd = 0.0
+	rr_chambers = 6
+	rr_last = ""
+	rr_flash_t = 0.0
 	cube_cd = 0.0
 	slab_air = false
 	burrow_t = 0.0

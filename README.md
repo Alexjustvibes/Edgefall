@@ -11,6 +11,7 @@ Knock your rival off the floating sky-citadel 3 times to claim victory — using
 - **SPIDER-GUY** — A light, quick acrobat with silk lines: snare, reel them in, zip to the ledge. A hunch warns him of hits.
 - **MASTER CAPTAIN GUY** — An armored super-soldier: burst carbine, charged arc pistol, grenades, an arc blade. A barrier soaks hits.
 - **CUBE GUY** — A blocky builder-brawler: places solid cubes for cover and footing, burrows, and drops like a ton of bricks.
+- **RESTLESS GAMBLER** — Three playing cards tucked between the fingers of his left fist, a lucky die pinched in his right: Poker Chips, Card Uppercut, Kickslam, Left/Right Hooks, Slot Machine random buffs (Speed / Strength / Extra Jump / 777 Jackpot), Card Splash recovery, Card Explosion, overhead Roulette Table drop, and escalating 6-chamber Russian Roulette.
 
 Pick your fighter on the title screen (`← / →` or `A / D`), pick the rival bot fighter (`Q / E` or `LB / RB`, including `RANDOM`), and cycle live arena sky themes (`T` or `Y`: **Golden Citadel**, **Astral Night**, **Ember Dusk**).
 

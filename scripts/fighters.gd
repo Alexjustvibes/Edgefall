@@ -9,14 +9,16 @@ class_name Fighters
 ##   tool   = which prop the left hand shows: "dagger" | "tome" | "palm"
 ##   todo   = "MQ2"/"MQ3"/… : the move is named and animates, but doesn't hit until that checkpoint
 
-const ORDER := ["hammer", "wizard", "bender", "spiderguy", "captain", "cube"]
+const ORDER := ["hammer", "wizard", "bender", "spiderguy", "captain", "cube", "gambler"]
 
 # Movement stats per fighter (anything not listed uses the hammer's numbers in Tune).
 # The Bender's wind gives him a little more air control (AIR_ACCEL is 22 for everyone else).
 # SPIDER-GUY is quick on his feet and steers hard in the air. MASTER CAPTAIN GUY is heavy: a bit slower.
 # CUBE GUY is a middleweight: a touch slower than the hammer on his feet.
+# RESTLESS GAMBLER is sleek and brisk, with a slot-machine speed buff on top.
 const STATS := {"bender": {"air_accel": 26.0}, "spiderguy": {"walk": 8.6, "sprint": 12.6, "air_accel": 30.0},
-	"captain": {"walk": 7.6, "sprint": 11.4, "air_accel": 20.0}, "cube": {"walk": 7.8, "sprint": 11.8, "air_accel": 21.0}}
+	"captain": {"walk": 7.6, "sprint": 11.4, "air_accel": 20.0}, "cube": {"walk": 7.8, "sprint": 11.8, "air_accel": 21.0},
+	"gambler": {"walk": 8.3, "sprint": 12.4, "air_accel": 25.0}}
 
 # name = menus and results, short = tight HUD spots
 const INFO := {
@@ -30,6 +32,8 @@ const INFO := {
 		"blurb": "An armored super-soldier: burst carbine, charged arc pistol, grenades, an arc blade. A barrier soaks hits."},
 	"cube": {"name": "CUBE GUY", "short": "CUBE",
 		"blurb": "A blocky builder-brawler: places solid cubes for cover and footing, burrows, and drops like a ton of bricks."},
+	"gambler": {"name": "RESTLESS GAMBLER", "short": "GAMBLER",
+		"blurb": "Three cards in his left fist, a lucky die in his right. Spin the slots for buffs, drop a roulette table, or test your luck."},
 }
 
 # ---------- the Wizard-Ranger ----------
@@ -629,3 +633,105 @@ const CUBE_STONE := "#aab3bd"
 const CUBE_MOSS := "#3e6e45"
 const CUBE_EYE := "#1d1d2b"
 const CUBE_CLAY := "#c98a52"
+
+
+# ---------- RESTLESS GAMBLER ----------
+# Three cards fanned in his left fist, a lucky die in his right. Fast hands, sharp pokes, and casino specials:
+#   SLOT MACHINE     rolls a 9 s buff: SPEED (×1.35 speed), STRENGTH (×1.35 dmg & KB), JUMP (+1 air jump, resets
+#                    used air jumps), or JACKPOT (all three at once). 5 s cooldown.
+#   CARD SPLASH      a rising burst of golden cards that launches him up and forward (once per trip into the air).
+#   CARD EXPLOSION   a crimson ring of exploding cards around him.
+#   ROULETTE TABLE   drops a heavy casino roulette table from above ahead of him (spikes airborne foes).
+#   RUSSIAN ROULETTE escalating 1/chambers live shot (6 → 1); blanks click for chip damage, live hits like a cannon.
+#   KICKSLAM (air)   fast-fall dive kickslam; spikes on direct impact or shockwaves on landing.
+
+const GAM_SUIT := "#181922"
+const GAM_CRIMSON := "#e63950"
+const GAM_GOLD := "#f2c14e"
+const GAM_IVORY := "#f5f0e1"
+const GAM_FELT := "#1b6b46"
+
+const GAM_ATTACKS := {
+	"normal": {"neutral": "POKER CHIPS", "up": "CARD UPPERCUT", "down": "KICKSLAM", "left": "LEFT HOOK", "right": "RIGHT HOOK",
+		"windup": 0.08, "active": 0.12, "recover": 0.16},
+	"normalAir": {"neutral": "POKER CHIPS", "up": "CARD UPPERCUT", "down": "KICKSLAM", "left": "LEFT HOOK", "right": "RIGHT HOOK",
+		"windup": 0.08, "active": 0.12, "recover": 0.16},
+	"special": {"neutral": "SLOT MACHINE", "up": "CARD SPLASH", "down": "CARD EXPLOSION", "left": "ROULETTE TABLE", "right": "RUSSIAN ROULETTE",
+		"windup": 0.22, "active": 0.14, "recover": 0.28},
+	"specialAir": {"neutral": "SLOT MACHINE", "up": "CARD SPLASH", "down": "CARD EXPLOSION", "left": "ROULETTE TABLE", "right": "RUSSIAN ROULETTE",
+		"windup": 0.18, "active": 0.16, "recover": 0.26},
+	"fx": {"rr_blank": "RUSSIAN ROULETTE", "rr_live": "RUSSIAN ROULETTE", "slot": "SLOT MACHINE", "slam": "KICKSLAM",
+		"neutral": "", "up": "", "down": "", "left": "", "right": "", "windup": 0.0, "active": 0.0, "recover": 0.0},
+}
+
+const POKER_CHIPS := {"dmg": 3, "base": 4.0, "growth": 0.05, "kv": {"f": 1.0, "u": 0.25}, "t": [0.07, 0.06, 0.16],
+	"proj": {"shape": "chips", "count": 3, "spread": 7.5, "speed": 26.0, "life": 0.48, "radius": 0.34, "color": "#e63950"}}
+const SLOT_MACHINE := {"dmg": 0, "base": 0.0, "growth": 0.0, "t": [0.12, 0.08, 0.22], "nohit": true, "slot": true}
+const CARD_SPLASH := {"dmg": 8, "base": 7.0, "growth": 0.13, "kv": {"u": 1.0, "f": 0.3}, "t": [0.10, 0.10, 0.24],
+	"nohit": true, "hop": {"up": 19.5, "fwd": 5.0},
+	"proj": {"shape": "cardsplash", "life": 0.22, "radius": 2.2, "up": 0.8, "color": "#f2c14e"}}
+const CARD_EXPLOSION := {"dmg": 13, "base": 8.5, "growth": 0.19, "kv": {"f": 1.0, "u": 0.65}, "t": [0.16, 0.08, 0.30],
+	"nohit": true, "proj": {"shape": "cardboom", "life": 0.20, "radius": 2.9, "up": 0.9, "kb_away": true, "color": "#e63950"}}
+const ROULETTE_TABLE := {"dmg": 14, "base": 8.5, "growth": 0.18, "spike": true, "t": [0.18, 0.08, 0.32], "nohit": true,
+	"proj": {"shape": "roulette", "hand": "wand", "delay": 0.34, "drop_h": 11.0, "speed": 30.0, "life": 0.9,
+		"radius": 1.55, "ahead": 5.0, "color": "#1b6b46"}}
+const RUSSIAN_ROULETTE := {"dmg": 0, "base": 0.0, "growth": 0.0, "t": [0.16, 0.08, 0.26], "nohit": true, "roulette_gun": true}
+
+const GAM_MOVES := {
+	"normal": {
+		"neutral": POKER_CHIPS,
+		"up": {"dmg": 8, "base": 6.8, "growth": 0.14, "kv": {"u": 1.0, "f": 0.25}, "t": [0.08, 0.10, 0.20], "shape": "above", "reach": 2.6},
+		"down": {"dmg": 10, "base": 6.5, "growth": 0.15, "kv": {"u": 0.85, "f": 0.55}, "t": [0.11, 0.08, 0.22], "reach": 2.5, "cone": 55.0},
+		"left": {"dmg": 7, "base": 6.0, "growth": 0.13, "kv": {"r": -1.0, "u": 0.32}, "t": [0.06, 0.09, 0.16], "reach": 2.6, "cone": 70.0, "hand": "left"},
+		"right": {"dmg": 7, "base": 6.0, "growth": 0.13, "kv": {"r": 1.0, "u": 0.32}, "t": [0.06, 0.09, 0.16], "reach": 2.6, "cone": 70.0, "hand": "right"},
+	},
+	"normalAir": {
+		"neutral": POKER_CHIPS,
+		"up": {"dmg": 8, "base": 6.5, "growth": 0.13, "kv": {"u": 1.0, "f": 0.2}, "t": [0.07, 0.09, 0.18], "shape": "above"},
+		"down": {"dmg": 11, "base": 6.0, "growth": 0.15, "spike": true, "t": [0.12, 0.10, 0.24], "nohit": true, "slam": {"speed": 26.0}},
+		"left": {"dmg": 7, "base": 6.0, "growth": 0.13, "kv": {"r": -1.0, "u": 0.3}, "t": [0.06, 0.09, 0.16], "reach": 2.6, "cone": 70.0, "hand": "left"},
+		"right": {"dmg": 7, "base": 6.0, "growth": 0.13, "kv": {"r": 1.0, "u": 0.3}, "t": [0.06, 0.09, 0.16], "reach": 2.6, "cone": 70.0, "hand": "right"},
+	},
+	"special": {
+		"neutral": SLOT_MACHINE,
+		"up": CARD_SPLASH,
+		"down": CARD_EXPLOSION,
+		"left": ROULETTE_TABLE,
+		"right": RUSSIAN_ROULETTE,
+	},
+	"specialAir": {
+		"neutral": SLOT_MACHINE,
+		"up": CARD_SPLASH,
+		"down": CARD_EXPLOSION,
+		"left": ROULETTE_TABLE,
+		"right": RUSSIAN_ROULETTE,
+	},
+	"fx": {
+		"rr_blank": {"dmg": 3, "base": 5.0, "growth": 0.05, "kv": {"f": 1.0, "u": 0.2},
+			"proj": {"shape": "rr_shot", "hand": "wand", "live": false, "speed": 36.0, "life": 0.22, "radius": 0.35, "color": "#cbd5e1"}},
+		"rr_live": {"dmg": 18, "base": 11.5, "growth": 0.24, "kv": {"f": 1.0, "u": 0.45},
+			"proj": {"shape": "rr_shot", "hand": "wand", "live": true, "speed": 52.0, "life": 0.45, "radius": 0.65, "color": "#ffd04a"}},
+		"slot": {"dmg": 0, "base": 0.0, "growth": 0.0,
+			"proj": {"shape": "slot", "life": 0.85, "radius": 0.6, "color": "#f2c14e"}},
+		"slam": {"dmg": 9, "base": 7.0, "growth": 0.15, "kv": {"f": 1.0, "u": 0.7},
+			"proj": {"shape": "burst", "up": 0.35, "life": 0.14, "radius": 2.4, "kb_away": true, "color": "#e63950"}},
+	},
+}
+
+# Left 3-card fist (poker chips, left hook, card uppercut) and right lucky-die hand (right hook, casino specials).
+const GAM_REST := {"x": -0.14, "y": 0.18, "z": 0.0, "push": 0.0}
+const GAM_POSES := {
+	"neutral": [{"x": -0.05, "y": 0.14, "z": -0.10, "push": -0.10}, {"x": -0.02, "y": 0.04, "z": 0.12, "push": 0.40}],  # chip flick
+	"left": [{"x": -0.10, "y": -0.85, "z": -0.35, "push": -0.04}, {"x": -0.08, "y": 1.05, "z": 0.42, "push": 0.22}],    # left hook
+	"right": [{"x": -0.12, "y": 0.35, "z": 0.15, "push": -0.06}, {"x": -0.18, "y": -0.25, "z": -0.15, "push": 0.05}],   # guard tuck
+	"up": [{"x": -0.62, "y": 0.12, "z": 0.0, "push": -0.06}, {"x": 1.05, "y": 0.04, "z": 0.0, "push": 0.24}],           # card uppercut
+	"down": [{"x": 0.50, "y": 0.10, "z": 0.0, "push": 0.0}, {"x": -0.65, "y": 0.05, "z": 0.0, "push": 0.16}],           # kickslam sweep
+}
+const GAM_DIE_REST := {"x": -0.16, "y": -0.18, "z": 0.0, "push": 0.0}
+const GAM_DIE_POSES := {
+	"neutral": [{"x": 0.35, "y": -0.12, "z": 0.0, "push": -0.08}, {"x": -0.45, "y": -0.05, "z": 0.20, "push": 0.28}],   # slot pull / die roll
+	"left": [{"x": -0.10, "y": 0.45, "z": 0.25, "push": -0.06}, {"x": 0.05, "y": -0.45, "z": -0.20, "push": 0.30}],     # roulette snap
+	"right": [{"x": -0.10, "y": -0.85, "z": -0.35, "push": -0.04}, {"x": -0.08, "y": 0.95, "z": 0.35, "push": 0.32}],   # right hook / revolver draw
+	"up": [{"x": -0.58, "y": -0.08, "z": 0.0, "push": -0.04}, {"x": 0.95, "y": -0.04, "z": 0.0, "push": 0.22}],         # card splash toss
+	"down": [{"x": 0.55, "y": -0.08, "z": 0.0, "push": 0.0}, {"x": -0.78, "y": -0.04, "z": 0.0, "push": 0.18}],         # card explosion drop
+}
