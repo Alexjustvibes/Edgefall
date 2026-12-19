@@ -35,6 +35,7 @@ extends Node3D
 signal hit(kb: float, special: bool, dmg: float, move_name: String)
 signal grabbed(target: Body)
 signal struck(target: Body, kb: float, special: bool, dmg: float)   # same as hit, plus who got hit (split screen)
+signal cast_event(owner: Body, fighter: String, kind: String, dir: String, yaw: float, pitch: float, charge: float)
 
 const BODY_R := Tune.RADIUS        # fighters are capsules: radius 0.4, height 1.8
 const MAX_FX := 180                # cap for transient spell trail & impact burst nodes
@@ -42,6 +43,7 @@ const MAX_FX := 180                # cap for transient spell trail & impact burs
 var platforms: Array = []
 var live: Array = []                # active spells
 var blocks: Array = []              # CUBE GUY's placed blocks (each also has a solid Phys.Plat in `platforms`)
+var cosmetic_only := false          # LAN client replay: visuals & FX only (Host is authoritative on hits/blocks)
 var _mesh_cache := {}
 var _fx: Array = []                 # transient trails & impact bursts
 
@@ -164,8 +166,11 @@ func cast(owner: Body, yaw: float, pitch: float, target: Body, fighter: String, 
 	var m := Combat.move(fighter, kind, dir)
 	var spec: Dictionary = m.proj
 	if spec.shape == "block":                                               # CUBE GUY's SLAB DOWN / STAIR RAISE
-		place_blocks(owner, yaw, target, spec, dir)
+		if not cosmetic_only:
+			place_blocks(owner, yaw, target, spec, dir)
 		return
+	if not cosmetic_only:
+		cast_event.emit(owner, fighter, kind, dir, yaw, pitch, owner.charge if owner else 0.0)
 	var fwd := Combat.fwd_of(yaw)
 	var right := Combat.right_of(yaw)
 	var side := 0.25 if spec.get("hand", "") == "wand" else -0.25          # wand = right hand, else left
@@ -372,7 +377,7 @@ func _spawn_patch(from: Dictionary, at: Vector3) -> void:
 ## The patch ices whoever it's aimed at while they stand on it.
 func _tick_patch(s: Dictionary, i: int) -> void:
 	var tgt: Body = s.target
-	if tgt and tgt.grounded and absf(tgt.pos.y - s.pos.y) < 0.3 \
+	if not cosmetic_only and tgt and tgt.grounded and absf(tgt.pos.y - s.pos.y) < 0.3 \
 			and Vector2(tgt.pos.x - s.pos.x, tgt.pos.z - s.pos.z).length() <= s.r:
 		tgt.iced_t = maxf(tgt.iced_t, 0.15)
 	_update_visual(s)
@@ -459,7 +464,7 @@ func _detonate(s: Dictionary) -> void:
 	s.boom_t = 0.0
 	s.vel = Vector3()
 	_spawn_grenade_boom_fx(s)
-	if hit_it:
+	if hit_it and not cosmetic_only:
 		var kb := Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter)
 		var dealt := float(Combat.move(s.fighter, s.kind, s.dir).dmg)
 		hit.emit(kb, Combat.is_special(s.kind), dealt, Combat.move_name(s.kind, s.dir, s.fighter))
@@ -573,36 +578,40 @@ func tick(dt: float) -> void:
 		if not done and not s.get("spent", false) and _touches(s, s.target):
 			s.spent = true
 			var tgt: Body = s.target
-			var kyaw: float = s.yaw
-			if s.spec.get("kb_travel", false) and Vector2(s.vel.x, s.vel.z).length() > 0.01:
-				kyaw = atan2(-s.vel.x, -s.vel.z)        # knocked along the way the spell was flying
-			if (s.spec.get("kb_away", false) or s.shape == "cardboom") and Vector2(tgt.pos.x - s.pos.x, tgt.pos.z - s.pos.z).length() > 0.01:
-				kyaw = atan2(-(tgt.pos.x - s.pos.x), -(tgt.pos.z - s.pos.z))   # blown away from the centre
-			var kb: float
-			var dealt: float
 			var m := Combat.move(s.fighter, s.kind, s.dir)
-			if m.has("elem"):                           # the Bender: SEAR / sling bonuses change the damage
-				kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter, Kit.SLING_BONUS if s.get("slung", false) else 0.0)
-				dealt = Kit.last_dealt
-				if s.spec.has("patch") and tgt.grounded:
-					_spawn_patch(s, Vector3(tgt.pos.x, tgt.pos.y, tgt.pos.z))
-			elif m.has("charge"):                       # MASTER CAPTAIN GUY's ARC PISTOL: the bolt's charge sets its power
-				kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter, s.charge)
-				dealt = Kit.charged(m, s.charge).dmg
-			elif s.fighter == "gambler":                # RESTLESS GAMBLER: apply Strength buff multiplier on all projectile hits
-				var mult: float = Kit.gambler_strength_mult(s.owner)
-				kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter, 0.0, mult)
-				dealt = float(m.dmg) * mult
+			if not cosmetic_only:
+				var kyaw: float = s.yaw
+				if s.spec.get("kb_travel", false) and Vector2(s.vel.x, s.vel.z).length() > 0.01:
+					kyaw = atan2(-s.vel.x, -s.vel.z)        # knocked along the way the spell was flying
+				if (s.spec.get("kb_away", false) or s.shape == "cardboom") and Vector2(tgt.pos.x - s.pos.x, tgt.pos.z - s.pos.z).length() > 0.01:
+					kyaw = atan2(-(tgt.pos.x - s.pos.x), -(tgt.pos.z - s.pos.z))   # blown away from the centre
+				var kb: float
+				var dealt: float
+				if m.has("elem"):                           # the Bender: SEAR / sling bonuses change the damage
+					kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter, Kit.SLING_BONUS if s.get("slung", false) else 0.0)
+					dealt = Kit.last_dealt
+					if s.spec.has("patch") and tgt.grounded:
+						_spawn_patch(s, Vector3(tgt.pos.x, tgt.pos.y, tgt.pos.z))
+				elif m.has("charge"):                       # MASTER CAPTAIN GUY's ARC PISTOL: the bolt's charge sets its power
+					kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter, s.charge)
+					dealt = Kit.charged(m, s.charge).dmg
+				elif s.fighter == "gambler":                # RESTLESS GAMBLER: apply Strength buff multiplier on all projectile hits
+					var mult: float = Kit.gambler_strength_mult(s.owner)
+					kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter, 0.0, mult)
+					dealt = float(m.dmg) * mult
+				else:
+					kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter)
+					dealt = float(m.dmg)
+					if m.has("yank"):                       # SPIDER-GUY's REEL-IN: pulled in toward him
+						kb = Kit.yank(tgt, s.owner.pos, m.yank)
+				hit.emit(kb, Combat.is_special(s.kind), dealt, Combat.move_name(s.kind, s.dir, s.fighter))
+				struck.emit(tgt, kb, Combat.is_special(s.kind), dealt)
 			else:
-				kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter)
-				dealt = float(m.dmg)
-				if m.has("yank"):                       # SPIDER-GUY's REEL-IN: pulled in toward him
-					kb = Kit.yank(tgt, s.owner.pos, m.yank)
-			hit.emit(kb, Combat.is_special(s.kind), dealt, Combat.move_name(s.kind, s.dir, s.fighter))
-			struck.emit(tgt, kb, Combat.is_special(s.kind), dealt)
-			if m.get("root", 0.0) > 0.0 and tgt.root_t > 0.0:
+				if m.has("elem") and s.spec.has("patch") and tgt.grounded:
+					_spawn_patch(s, Vector3(tgt.pos.x, tgt.pos.y, tgt.pos.z))
+			if m.get("root", 0.0) > 0.0 and (tgt.root_t > 0.0 or cosmetic_only):
 				var root_style: String = m.get("elem", "silk" if m.get("silk", false) else "stone")
-				_spawn_root_shackles_fx(tgt, root_style, tgt.root_t)
+				_spawn_root_shackles_fx(tgt, root_style, maxf(tgt.root_t, float(m.get("root", 0.0))))
 			if m.has("yank"):
 				_spawn_reel_connect_fx(tgt.pos + Vector3(0, 1.0, 0), s.owner.pos + Vector3(0, Tune.EYE - 0.25, 0))
 			if s.shape != "icicles" and s.shape != "burst" and s.shape != "pillar" and s.shape != "cardsplash" and s.shape != "cardboom":
@@ -611,7 +620,7 @@ func tick(dt: float) -> void:
 			done = true
 			if s.spec.has("patch"):                 # RIME ROOT: the ice spreads where it lands
 				_spawn_patch(s, s.pos)
-		if done and not blocks.is_empty() and not s.get("spent", false):
+		if not cosmetic_only and done and not blocks.is_empty() and not s.get("spent", false):
 			_chip_at(s.pos, float(Combat.move(s.fighter, s.kind, s.dir).dmg))   # stopped by a CUBE GUY block: it takes the hit
 		_update_visual(s)
 		if done:
@@ -663,7 +672,7 @@ func _tick_roulette(s: Dictionary, i: int, dt: float) -> void:
 			var hd2: float = Vector2(tgt.pos.x - p_crash.x, tgt.pos.z - p_crash.z).length()
 			if hd2 <= rad + BODY_R and tgt.pos.y <= p_crash.y + 1.1 and tgt.pos.y + Tune.HEIGHT >= p_crash.y - 0.35:
 				_apply_roulette_hit(s, tgt)
-		if not blocks.is_empty():
+		if not cosmetic_only and not blocks.is_empty():
 			var m_blk: Dictionary = Combat.move(s.fighter, s.kind, s.dir)
 			_chip_at(p_crash, float(m_blk.dmg))
 	elif age >= float(s.life):
@@ -678,19 +687,20 @@ func _tick_roulette(s: Dictionary, i: int, dt: float) -> void:
 
 func _apply_roulette_hit(s: Dictionary, tgt: Body) -> void:
 	s.spent = true
-	var kyaw: float = float(s.yaw)
-	var m: Dictionary = Combat.move(s.fighter, s.kind, s.dir)
-	var kb: float
-	var dealt: float
-	if s.fighter == "gambler":
-		var mult: float = Kit.gambler_strength_mult(s.owner)
-		kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter, 0.0, mult)
-		dealt = float(m.dmg) * mult
-	else:
-		kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter)
-		dealt = float(m.dmg)
-	hit.emit(kb, Combat.is_special(s.kind), dealt, Combat.move_name(s.kind, s.dir, s.fighter))
-	struck.emit(tgt, kb, Combat.is_special(s.kind), dealt)
+	if not cosmetic_only:
+		var kyaw: float = float(s.yaw)
+		var m: Dictionary = Combat.move(s.fighter, s.kind, s.dir)
+		var kb: float
+		var dealt: float
+		if s.fighter == "gambler":
+			var mult: float = Kit.gambler_strength_mult(s.owner)
+			kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter, 0.0, mult)
+			dealt = float(m.dmg) * mult
+		else:
+			kb = Combat.apply_hit(tgt, s.kind, s.dir, kyaw, s.fighter)
+			dealt = float(m.dmg)
+		hit.emit(kb, Combat.is_special(s.kind), dealt, Combat.move_name(s.kind, s.dir, s.fighter))
+		struck.emit(tgt, kb, Combat.is_special(s.kind), dealt)
 	if is_inside_tree():
 		_spawn_ring_fx(tgt.pos + Vector3(0.0, 1.0, 0.0), Basis.IDENTITY, 0.35, float(s.r) * 1.45, 0.24, 0.04, 0.26, Color("#ffd24a"), 0.94, 8.0)
 
@@ -716,12 +726,13 @@ func _tick_grab(s: Dictionary, i: int) -> void:
 			done = true                            # nothing under them when it erupts: fizzle
 		elif erupted and age <= s.spec.rise + s.life and _in_column(s, tgt):
 			s.holding = true                       # caught
-			tgt.held_t = s.spec.hold
-			tgt.held_pos = tgt.pos
-			tgt.vel = Vector3()
-			tgt.hitstun = 0.0
 			s.hold_start = age
-			grabbed.emit(tgt)
+			if not cosmetic_only:
+				tgt.held_t = s.spec.hold
+				tgt.held_pos = tgt.pos
+				tgt.vel = Vector3()
+				tgt.hitstun = 0.0
+				grabbed.emit(tgt)
 			_spawn_grab_fx(tgt.pos + Vector3(0, 1.0, 0), true)
 		elif age > s.spec.rise + s.life:
 			done = true                            # erupted under empty air: a whiff
@@ -1009,6 +1020,69 @@ func block_count(owner: Body) -> int:
 	for blk: Dictionary in blocks:
 		n += int(blk.owner == owner)
 	return n
+
+
+## LAN Host: serialize active Cube Guy blocks for replication to Client.
+func export_blocks(p1_body: Body) -> Array:
+	var out: Array = []
+	for blk: Dictionary in blocks:
+		out.append({
+			"p": blk.pos,
+			"hp": float(blk.hp),
+			"t": float(blk.t),
+			"life": float(blk.life),
+			"col": str(blk.color),
+			"o": 1 if blk.owner == p1_body else 2,
+		})
+	return out
+
+
+## LAN Client: reconcile local block visuals & solid platforms with Host's authoritative list.
+func sync_blocks(list: Array, p1_body: Body, p2_body: Body) -> void:
+	var S := Kit.CUBE_SIZE
+	var used: Array[bool] = []
+	used.resize(list.size())
+	for k in range(blocks.size() - 1, -1, -1):
+		var blk: Dictionary = blocks[k]
+		var bp: Vector3 = blk.pos
+		var matched := -1
+		for j in list.size():
+			if used[j]:
+				continue
+			var d: Dictionary = list[j]
+			var dp: Vector3 = d.get("p", Vector3.ZERO)
+			if dp.distance_squared_to(bp) < 0.04:
+				matched = j
+				break
+		if matched >= 0:
+			used[matched] = true
+			var d2: Dictionary = list[matched]
+			blk.hp = float(d2.get("hp", Kit.CUBE_HP))
+			blk.t = float(d2.get("t", blk.t))
+			blk.life = float(d2.get("life", blk.life))
+			_update_block_visual(blk)
+		else:
+			_remove_block(k, true)
+	for j in list.size():
+		if used[j]:
+			continue
+		var d3: Dictionary = list[j]
+		var c: Vector3 = d3.get("p", Vector3.ZERO)
+		var mn := Vector3(c.x - S / 2.0, c.y, c.z - S / 2.0)
+		var mx := Vector3(c.x + S / 2.0, c.y + S, c.z + S / 2.0)
+		var pl := Phys.Plat.new(mn, mx, false)
+		pl.cube = true
+		platforms.append(pl)
+		var owner_b: Body = p1_body if int(d3.get("o", 1)) == 1 else p2_body
+		var blk := {
+			"owner": owner_b, "plat": pl,
+			"t": float(d3.get("t", 0.0)), "life": float(d3.get("life", 12.0)),
+			"hp": float(d3.get("hp", Kit.CUBE_HP)), "node": null,
+			"pos": c, "color": str(d3.get("col", Fighters.CUBE_CLAY)),
+		}
+		blk.node = _make_block_visual(blk)
+		blocks.append(blk)
+		_spawn_block_place_fx(c, Color(blk.color))
 
 
 ## A Cube Guy block: chiseled beveled stone masonry panels, golden runic corner clasps,

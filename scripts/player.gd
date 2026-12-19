@@ -15,6 +15,8 @@ signal hunch_triggered
 signal barrier_changed(broken: bool)
 signal slot_rolled(buff: String)
 signal roulette_fired(live: bool)
+signal aim_released(base_kind: String, dir_name: String, yaw_val: float, pitch_val: float, held: float)
+signal local_jump_pressed
 
 var fighting := true            # false during the countdown/results: no attacks or jumps
 var device := "any"             # "any" = keyboard, mouse or any controller (single player)
@@ -58,6 +60,9 @@ var _land_dip := 0.0
 var _rig_anchor_pos := Vector3.ZERO
 var _prev_hunch_t := 0.0
 var _prev_barrier := 0.0
+var net_client := false         # true on a LAN client's own player: instant local look/compass/hand anim, host simulates
+var remote_inp := {"w": false, "s": false, "a": false, "d": false, "sprint": false, "hold_jump": false, "move": Vector2.ZERO}
+var remote_jump_queued := false
 
 
 func _ready() -> void:
@@ -167,7 +172,7 @@ func _set_layers(n: Node, bits: int) -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
-	if not live:
+	if not live or device == "remote":
 		return
 	if device == "pad":
 		return                     # your controller is read directly (see _pad_frame)
@@ -186,12 +191,14 @@ func _unhandled_input(e: InputEvent) -> void:
 			elif mb.button_index == MOUSE_BUTTON_RIGHT and aim.kind == "special": release_aim()
 	elif e.is_action_pressed("jump", false):
 		_jump_queued = true
+		if net_client and fighting:
+			local_jump_pressed.emit()
 
 
 ## Controller: right-stick look, and triggers + right-stick flick for attacks.
 ## Runs every frame (like mouse events do), not on the physics clock.
 func _pad_frame(dt: float) -> void:
-	if not live or device == "kbm":
+	if not live or device == "kbm" or device == "remote":
 		return
 	if device == "pad":
 		_own_pad_frame(dt)
@@ -245,7 +252,10 @@ func _own_pad_frame(dt: float) -> void:
 		_pad_aiming = false
 	var a_down := Input.is_joy_button_pressed(joy, JOY_BUTTON_A)
 	if a_down and not _pad_prev.get("A", false):
-		_jump_queued = true
+		if net_client:
+			local_jump_pressed.emit()
+		else:
+			_jump_queued = true
 	_pad_prev["A"] = a_down
 
 
@@ -290,6 +300,21 @@ func aim_kind() -> String:
 func release_aim() -> Dictionary:
 	if not aim.active:
 		return {}
+	var base_kind: String = aim.kind
+	var rel_dir: String = aim.dir
+	var rel_held: float = float(aim.get("held", 0.0))
+	if net_client:
+		aim.active = false
+		var ckind := aim_kind()
+		swing.phase = "windup"
+		swing.t = 0.0
+		swing.kind = ckind
+		swing.dir = rel_dir
+		swing.hit_done = true
+		name_hold = 0.45
+		_show_tool(Combat.move(fighter, ckind, rel_dir).get("tool", "dagger"))
+		aim_released.emit(base_kind, rel_dir, yaw, pitch, rel_held)
+		return {"kind": ckind, "dir": rel_dir, "name": Combat.move_name(ckind, rel_dir, fighter)}
 	if aim.kind == "special" and projectiles and projectiles.holding(b):
 		aim.active = false
 		var dir: String = aim.dir
@@ -302,6 +327,7 @@ func release_aim() -> Dictionary:
 		name_hold = 0.45
 		swung.emit(true)
 		thrown_grab.emit()
+		aim_released.emit(base_kind, rel_dir, yaw, pitch, rel_held)
 		return {"kind": "throw", "dir": dir, "name": Combat.move_name("throw", dir, fighter)}
 	aim.active = false
 	var kind := aim_kind()   # air or ground is decided the moment you let go
@@ -317,6 +343,7 @@ func release_aim() -> Dictionary:
 	name_hold = 0.45
 	swung.emit(Combat.is_special(kind))
 	_show_tool(Combat.move(fighter, kind, aim.dir).get("tool", "dagger"))
+	aim_released.emit(base_kind, rel_dir, yaw, pitch, rel_held)
 	return {"kind": kind, "dir": aim.dir, "name": Combat.move_name(kind, aim.dir, fighter)}
 
 
@@ -430,6 +457,23 @@ func _apply_pose(p: Dictionary, wand := false) -> void:
 ## Movement half of a tick (main runs: you move → the bot moves → your swing resolves, like the prototype).
 func physics_tick(dt: float) -> void:
 	_prev_pos = b.pos
+	if device == "remote":
+		var rinp := {
+			"w": bool(remote_inp.get("w", false)),
+			"s": bool(remote_inp.get("s", false)),
+			"a": bool(remote_inp.get("a", false)),
+			"d": bool(remote_inp.get("d", false)),
+			"sprint": bool(remote_inp.get("sprint", false)),
+			"hold_jump": bool(remote_inp.get("hold_jump", false)),
+			"jump": remote_jump_queued,
+		}
+		var rmv: Vector2 = remote_inp.get("move", Vector2.ZERO)
+		if rmv.length_squared() > 0.0001:
+			rinp["move"] = rmv
+		sim_step(dt, rinp)
+		remote_jump_queued = false
+		name_hold = maxf(0.0, name_hold - dt)
+		return
 	if device == "pad":                                      # split screen: your controller only
 		var pmv := Controls.joy_stick(joy, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y)
 		var pinp := {"jump": _jump_queued, "hold_jump": Input.is_joy_button_pressed(joy, JOY_BUTTON_A),
@@ -460,6 +504,107 @@ func paused_tick(dt: float) -> void:
 	_prev_pos = b.pos
 	_jump_queued = false
 	update_swing(dt)   # let a swing finish its animation while paused
+
+
+## LAN Host: apply latest remote client input packet to player2.
+func apply_remote_input(pkt: Dictionary) -> void:
+	yaw = float(pkt.get("yaw", yaw))
+	pitch = clampf(float(pkt.get("pitch", pitch)), -1.5, 1.5)
+	remote_inp["w"] = bool(pkt.get("w", false))
+	remote_inp["s"] = bool(pkt.get("s", false))
+	remote_inp["a"] = bool(pkt.get("a", false))
+	remote_inp["d"] = bool(pkt.get("d", false))
+	remote_inp["sprint"] = bool(pkt.get("sprint", false))
+	remote_inp["hold_jump"] = bool(pkt.get("hold_jump", false))
+	remote_inp["move"] = pkt.get("move", Vector2.ZERO)
+	if fighting and b.hitstun <= 0.0 and swing.phase == "idle":
+		aim.active = bool(pkt.get("aim_active", false))
+		aim.kind = str(pkt.get("aim_kind", "normal"))
+		aim.dir = str(pkt.get("aim_dir", "neutral"))
+		aim.x = float(pkt.get("aim_x", 0.0))
+		aim.y = float(pkt.get("aim_y", 0.0))
+		aim.held = float(pkt.get("aim_held", 0.0))
+
+
+func queue_remote_jump() -> void:
+	remote_jump_queued = true
+
+
+func trigger_remote_release(base_kind: String, dir_name: String, r_yaw: float, r_pitch: float, held: float) -> Dictionary:
+	yaw = r_yaw
+	pitch = clampf(r_pitch, -1.5, 1.5)
+	if not fighting or b.hitstun > 0.0 or swing.phase != "idle":
+		return {}
+	aim.active = true
+	aim.kind = base_kind
+	aim.dir = dir_name
+	aim.held = held
+	return release_aim()
+
+
+## LAN Client: sample local KBM/controller input to stream to Host.
+func sample_local_input() -> Dictionary:
+	var mv := Controls.move_vector()
+	var w_down := Input.is_physical_key_pressed(KEY_W)
+	var s_down := Input.is_physical_key_pressed(KEY_S)
+	var a_down := Input.is_physical_key_pressed(KEY_A)
+	var d_down := Input.is_physical_key_pressed(KEY_D)
+	if w_down or s_down or a_down or d_down:
+		mv = Vector2.ZERO
+	return {
+		"w": w_down, "s": s_down, "a": a_down, "d": d_down,
+		"move": mv,
+		"sprint": Input.is_action_pressed("sprint"),
+		"hold_jump": Input.is_action_pressed("jump"),
+		"yaw": yaw, "pitch": pitch,
+		"aim_active": aim.active, "aim_kind": aim.kind, "aim_dir": aim.dir,
+		"aim_x": aim.x, "aim_y": aim.y, "aim_held": float(aim.get("held", 0.0)),
+	}
+
+
+## LAN Client: advance local cosmetic hand pose & charge timer without running duplicate physics/hits.
+func net_client_tick(dt: float) -> void:
+	name_hold = maxf(0.0, name_hold - dt)
+	if aim.active:
+		aim.held = float(aim.get("held", 0.0)) + dt
+	var special := Combat.is_special(swing.kind)
+	if swing.phase == "idle":
+		var aim_wand: bool = aim.active and _uses_wand(aim.kind, aim.dir)
+		var rest := _rest(aim_wand)
+		var p: Dictionary = Combat.lerp_pose(rest, _poses(aim_wand)[aim.dir][0], 0.35) if aim.active else rest
+		_apply_pose(p, aim_wand)
+		if rig.get("wand_pivot"):
+			_apply_pose(_rest(not aim_wand), not aim_wand)
+		_glow(Color("#401800") if aim.active and aim.kind == "special" else Color.BLACK, aim_wand)
+		return
+	var wand := _uses_wand(swing.kind, swing.dir)
+	var A := Combat.timing(fighter, swing.kind, swing.dir) if fighter != "bender" \
+		else Kit.timing(fighter, swing.kind, swing.dir, swing.get("ramp", 0))
+	var rest := _rest(wand)
+	var wind: Dictionary = _poses(wand)[swing.dir][0]
+	var end: Dictionary = _poses(wand)[swing.dir][1]
+	var hot := Color("#5ab8ff") if wand else (Color("#ff5a00") if special else Color("#333333"))
+	swing.t += dt
+	if swing.phase == "windup":
+		_apply_pose(Combat.lerp_pose(rest, wind, Combat.ease_out(minf(1.0, swing.t / maxf(0.01, A.windup)))), wand)
+		_glow(Color("#1d4a80") if wand else (Color("#803000") if special else Color.BLACK), wand)
+		if swing.t >= A.windup:
+			swing.phase = "active"
+			swing.t = 0.0
+	elif swing.phase == "active":
+		_apply_pose(Combat.lerp_pose(wind, end, Combat.ease_out(minf(1.0, swing.t / maxf(0.01, A.active)))), wand)
+		_glow(hot, wand)
+		if swing.t >= A.active:
+			swing.phase = "recover"
+			swing.t = 0.0
+	elif swing.phase == "recover":
+		_apply_pose(Combat.lerp_pose(end, rest, Combat.ease_out(minf(1.0, swing.t / maxf(0.01, A.recover)))), wand)
+		_glow(Color.BLACK, wand)
+		if swing.t >= A.recover:
+			swing.phase = "idle"
+			swing.t = 0.0
+			_show_tool("dagger")
+			_elem_glow("", 0.0)
 
 
 func _process(dt: float) -> void:
