@@ -32,6 +32,9 @@ Knock your rival off the floating sky-citadel 3 times to claim victory — using
 ```powershell
 # Export Windows build into .\build\EDGEFALL.exe + EDGEFALL.pck
 .\build_windows.ps1
+
+# Export universal macOS build (Apple Silicon + Intel) into .\build\EDGEFALL-macos.zip
+.\build_macos.ps1
 ```
 Automated test suites live in `tests/` (18 suites: all 7 fighters, match flow, controller, split screen, 1v1 LAN multiplayer, audio, and a balance sim). Run one headless with:
 ```powershell
